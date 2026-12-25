@@ -1,7 +1,9 @@
 // Turns the games of the datagen command into a binpack for nnue-pytorch.
 //
 //     clang++ -O3 -std=c++20 -march=native -I NNUE_PYTORCH/data_loader/cpp/lib tools/rmob_binpack.cpp -o rmob_binpack
-//     ./rmob_binpack [-l LAMBDA] OUTPUT.binpack GAMES.txt [GAMES.txt...]
+//     ./rmob_binpack [-l LAMBDA] [-v STALEMATE G1 DECAY MATERIAL] OUTPUT.binpack GAMES.txt [GAMES.txt...]
+//
+// The values have to be the ones of the engine, see Rmob::ValueParams in src/rmob/rmob.h.
 //
 // Each position gets one score, which mixes the score of the search (LAMBDA, 0.7 by default) and the result of the game.
 // They are mixed as expected results, with the model of the loss function of nnue-pytorch, and turned back into a score.
@@ -54,6 +56,10 @@ int score_of(double result) {
     return int(std::lround(low));
 }
 
+struct {
+    double stalemate = 100, g1 = 100, decay = 100, material = 0;
+} values;
+
 // Same as Rmob::to_value: the evaluation for which the win rate model of the engine expects the same result as G
 double value_of(int rmob, int material) {
 
@@ -69,13 +75,18 @@ double value_of(int rmob, int material) {
         const double a = ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212;
         const double b = ((5.93832785 * m + 15.61267078) * m - 30.57816876) * m + 69.63866711;
         const double target = std::exp2(g - SCORE_MATE);
-        double       low = 0, high = MAX_SCORE;
+        const double phase  = 1 + values.material / 100 * (material - 17) / (78 - 17);
+        const double percent =
+          g == SCORE_MATE - 1 ? values.stalemate : values.g1 * std::pow(values.decay / 100, SCORE_MATE - 2 - g);
+        double low = 0, high = MAX_SCORE;
         for (int i = 0; i < 60; ++i)
         {
             const double v = (low + high) / 2;
             (sigmoid((v - a) / b) - sigmoid((-v - a) / b) < target ? low : high) = v;
         }
-        it->second = low;
+        // A better score is never worth less
+        const double value = std::max(low * percent / 100 * phase, 0.0);
+        it->second         = g == SCORE_MATE - 1 ? value : std::min(value, value_of(g + 1, material));
     }
     return rmob < 0 ? -it->second : it->second;
 }
@@ -176,14 +187,19 @@ int main(int argc, char** argv) {
     double lambda = 0.7;
     int    arg    = 1;
 
-    if (argc > 2 && !std::strcmp(argv[1], "-l"))
+    for (; arg < argc && argv[arg][0] == '-'; ++arg)
     {
-        lambda = std::atof(argv[2]);
-        arg    = 3;
+        if (!std::strcmp(argv[arg], "-l") && arg + 1 < argc)
+            lambda = std::atof(argv[++arg]);
+        else if (!std::strcmp(argv[arg], "-v") && arg + 4 < argc)
+            for (double* v : {&values.stalemate, &values.g1, &values.decay, &values.material})
+                *v = std::atof(argv[++arg]);
+        else
+            arg = argc;  // shows the usage
     }
     if (argc < arg + 2 || !(lambda >= 0 && lambda <= 1))
     {
-        std::cerr << "Usage: " << argv[0] << " [-l LAMBDA] OUTPUT.binpack GAMES.txt [GAMES.txt...]\n";
+        std::cerr << "Usage: " << argv[0] << " [-l LAMBDA] [-v STALEMATE G1 DECAY MATERIAL] OUTPUT.binpack GAMES.txt [GAMES.txt...]\n";
         return 1;
     }
 

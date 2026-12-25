@@ -107,6 +107,23 @@ processors, start one process for each of them, with `NumaPolicy` set to `none` 
 
 `tools/rmob_binpack.cpp` turns these games into a binpack for [nnue-pytorch][nnue-pytorch-link].
 
+### Tuning the values of the reset mobility scores
+
+Without a komi, a reset mobility score is worth the evaluation for which the win rate model expects the same result.
+`tools/rmob_tune.py` finds better values, given as four percentages of these (see `ValueParams` in `src/rmob/rmob.h`):
+
+```
+tools/rmob_tune.py fit games*.txt
+tools/rmob_tune.py spsa --tables /tables/rMob --pairs 500000 --start 100 100 100 0
+tools/rmob_tune.py match --tables /tables/rMob --pairs 200000 --a 110 90 95 10 --b 100 100 100 0
+```
+
+* `fit` compares the evaluations of the games of `datagen` with their results, which gives a good start for `spsa`.
+* `spsa` plays pairs of games between values which are slightly different. It can be stopped and continued.
+* `match` checks the values found, with other games.
+
+To use new values, change the defaults of `ValueParams`, and give them to `rmob_binpack` with `-v`.
+
 ## Files
 
 This distribution of Stockfish consists of the following files:

@@ -38,25 +38,21 @@ int Komi;
 Key KomiKey;
 int TrackedMobility = DEFAULT_TRACKED_MOBILITY;
 
-namespace {
-
-// The win rate model is constant below and above these material counts, so this covers all the possible ones
-constexpr int MIN_MATERIAL = 17;
-constexpr int MAX_MATERIAL = 78;
-
-using ValueTable = std::array<std::array<i16, SCORE_MATE>, MAX_MATERIAL - MIN_MATERIAL + 1>;
-
 // With W and L the win and loss rates of the model, the expected result is 0.5 + 0.5 * (W - L).
 // So we need the evaluation for which W - L = 2^(-2G) = 2^(|score| - 127).
-ValueTable make_value_table() {
+ValueTable make_value_table(const ValueParams& params) {
 
     ValueTable table{};
 
     for (int material = MIN_MATERIAL; material <= MAX_MATERIAL; ++material)
     {
         const auto [a, b] = win_rate_params(material);
+        const double phase =
+          1 + params.material / 100 * (material - MIN_MATERIAL) / (MAX_MATERIAL - MIN_MATERIAL);
 
-        for (int score = 1; score < SCORE_MATE; ++score)
+        double previous = VALUE_TB_WIN_IN_MAX_PLY - 1;
+
+        for (int score = SCORE_STALEMATE; score > 0; --score)
         {
             const double target = std::exp2(score - SCORE_MATE);
             double       low = 0, high = VALUE_TB_WIN_IN_MAX_PLY - 1;
@@ -69,14 +65,24 @@ ValueTable make_value_table() {
                 (win - loss < target ? low : high) = v;
             }
 
-            table[material - MIN_MATERIAL][score] = i16(std::lround(low));
+            const double percent = score == SCORE_STALEMATE
+                                   ? params.stalemate
+                                   : params.g1 * std::pow(params.decay / 100, SCORE_STALEMATE - 1 - score);
+
+            // A better score is never worth less
+            previous = std::clamp(low * percent / 100 * phase, 0.0, previous);
+
+            table[material - MIN_MATERIAL][score] = i16(std::lround(previous));
         }
     }
 
     return table;
 }
 
-const ValueTable Values = make_value_table();
+namespace {
+
+const ValueTable  DefaultValues = make_value_table({});
+const ValueTable* Values        = &DefaultValues;
 
 RmobPosition to_rmob(const Position& pos) {
 
@@ -258,10 +264,12 @@ int komi_result(int score, const Position& pos) {
     return gives ? result : -result;
 }
 
+void set_values(const ValueTable* table) { Values = table ? table : &DefaultValues; }
+
 Value to_value(int score, const Position& pos) {
 
     const int material = std::clamp(material_count(pos), MIN_MATERIAL, MAX_MATERIAL);
-    const int value    = Values[material - MIN_MATERIAL][std::min(std::abs(score), SCORE_STALEMATE)];
+    const int value    = (*Values)[material - MIN_MATERIAL][std::min(std::abs(score), SCORE_STALEMATE)];
 
     return score > 0 ? value : -value;
 }

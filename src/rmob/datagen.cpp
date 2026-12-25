@@ -20,8 +20,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <istream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -59,6 +61,10 @@ struct Settings {
     int         frc         = 0;  // percentage of the games which start from a Chess960 position
     int         dfrc        = 0;  // same, with a different one for each side
     std::string book;  // openings, one FEN or EPD for each line. The starting position if empty
+
+    // Only for rmobmatch
+    u64               pairs = 10;
+    Rmob::ValueParams a, b;
 };
 
 constexpr int  WIN_PLIES = 6;
@@ -128,19 +134,18 @@ std::vector<std::string> read_book(const std::string& name) {
     return openings;
 }
 
-}  // namespace
+// Returns false and tells why if they are not valid
+bool read_settings(std::istream& is, const std::string& command, bool isMatch, Settings& s) {
 
-// datagen [book FILE] [frc %] [dfrc %] [games N] [nodes N] [random PLIES] [maxstart V] [winscore V] [maxplies N] [seed N] [file NAME]
-void Engine::datagen(std::istream& is) {
+    const auto readParams = [&](Rmob::ValueParams& p) {
+        is >> p.stalemate >> p.g1 >> p.decay >> p.material;
+        if (!(p.stalemate >= 0 && p.g1 >= 0 && p.decay >= 0 && p.material >= -100))
+            is.setstate(std::ios::failbit);
+    };
 
-    Settings    s;
-    std::string token;
-
-    while (is >> token)
+    for (std::string token; is >> token;)
     {
-        if (token == "games")
-            is >> s.games;
-        else if (token == "nodes")
+        if (token == "nodes")
             is >> s.nodes;
         else if (token == "random")
             is >> s.randomPlies;
@@ -152,23 +157,166 @@ void Engine::datagen(std::istream& is) {
             is >> s.maxPlies;
         else if (token == "seed")
             is >> s.seed;
-        else if (token == "file")
-            is >> s.file;
         else if (token == "frc")
             is >> s.frc;
         else if (token == "dfrc")
             is >> s.dfrc;
         else if (token == "book")
             is >> s.book;
+        else if (!isMatch && token == "games")
+            is >> s.games;
+        else if (!isMatch && token == "file")
+            is >> s.file;
+        else if (isMatch && token == "pairs")
+            is >> s.pairs;
+        else if (isMatch && token == "a")
+            readParams(s.a);
+        else if (isMatch && token == "b")
+            readParams(s.b);
         else
             is.setstate(std::ios::failbit);
 
         if (!is)
         {
-            sync_cout << "info string datagen: invalid argument " << token << sync_endl;
-            return;
+            sync_cout << "info string " << command << ": invalid argument " << token << sync_endl;
+            return false;
         }
     }
+    return true;
+}
+
+// Seeds which follow each other must give unrelated games
+PRNG make_rng(u64 seed) {
+    PRNG rng(make_key(seed) | 1);
+    for (int i = 0; i < 16; ++i)
+        rng.rand<u64>();
+    return rng;
+}
+
+// Sets a random opening. Returns false if the game ended before its end.
+bool random_opening(Position& pos, PRNG& rng, const Settings& s, const std::vector<std::string>& openings) {
+
+    const int  percent = int(rng.rand<u64>() % 100);
+    const bool isFrc   = percent < s.frc + s.dfrc;
+
+    pos.set(isFrc ? random_frc(rng, percent >= s.frc) : openings[rng.rand<u64>() % openings.size()], isFrc);
+
+    // One more random move in half of the games, so that both sides start as often
+    const int randomPlies = s.randomPlies + int(rng.rand<u64>() >> 63);
+
+    for (int i = 0; i < randomPlies; ++i)
+    {
+        const MoveList<ALL> moves(pos);
+        if (!moves.size())
+            return false;
+        pos.do_move(*(moves.begin() + rng.rand<u64>() % moves.size()));
+    }
+
+    return MoveList<ALL>(pos).size() > 0;
+}
+
+struct Game {
+    std::string record;
+    int         result = 0, plies = 0;
+    char        end = 0;  // 0 if the game was not played, because one side is already too far ahead
+};
+
+// Plays a game from this position. The accrual of what was played before is forgotten.
+Game play_game(Position&                                                pos,
+               const Settings&                                          s,
+               int                                                      cardinality,
+               const std::function<Search::RootMove(Position&, int)>& search) {
+
+    const bool isFrc = pos.is_chess960();
+    pos.set(pos.fen(), isFrc);
+
+    Game game;
+    int  accrual = 0, winning = 0;
+
+    while (!game.end)
+    {
+        const int  us    = pos.side_to_move() == WHITE ? 1 : -1;
+        const bool empty = !MoveList<ALL>(pos).size();
+
+        if (empty)
+        {
+            game.end    = pos.checkers() ? 'M' : 'S';
+            game.result = -us * (pos.checkers() ? Rmob::SCORE_MATE : Rmob::SCORE_STALEMATE);
+            break;
+        }
+
+        // Threefold repetitions only, as nothing was searched before this position
+        if (pos.is_draw(0) || game.plies >= s.maxPlies)
+        {
+            game.end    = game.plies >= s.maxPlies ? 'L' : pos.rule50_count() > 99 ? 'F' : 'R';
+            game.result = us * Rmob::accrual_with_own_mobility(pos, accrual);
+            break;
+        }
+
+        const Search::RootMove best  = search(pos, accrual);
+        const Move             move  = best.pv[0];
+        const Value            score = best.score;
+
+        if (!game.plies && std::abs(score) > s.maxStart)
+            break;
+
+        game.record += (game.plies ? " " : "") + UCIEngine::move(move, isFrc) + ":" + std::to_string(score)
+                     + ":" + std::to_string(conceded(pos));
+
+        // Mates and tablebase wins are proven. Otherwise both sides have to agree for some time.
+        const int sign = us * (score > 0 ? 1 : -1);
+        winning        = std::abs(score) < s.winScore ? 0 : winning * sign > 0 ? winning + sign : sign;
+
+        accrual = Rmob::do_move(pos, move, accrual);
+        ++game.plies;
+
+        if (is_decisive(score) || std::abs(winning) >= WIN_PLIES)
+        {
+            game.end    = 'W';
+            game.result = sign * Rmob::SCORE_MATE;
+        }
+        else if (int tb; !pos.rule50_count() && pos.count<ALL_PIECES>() <= cardinality
+                         && !pos.can_castle(ANY_CASTLING) && Rmob::probe(pos, tb))
+        {
+            game.end    = 'T';
+            game.result = -us * tb;
+        }
+    }
+
+    return game;
+}
+
+}  // namespace
+
+void Engine::silence() {
+    updateContext.onUpdateNoMoves = [](const auto&) {};
+    updateContext.onUpdateFull    = [](const auto&) {};
+    updateContext.onIter          = [](const auto&) {};
+    updateContext.onBestmove      = [](const auto&, const auto&) {};
+    updateContext.onStart         = []() {};
+}
+
+void Engine::clear_for_new_game() {
+    tt.clear(threads);
+    threads.clear();
+    dirty = true;
+}
+
+Search::RootMove Engine::search_rmob_game(Position& position, int accrual, u64 nodes) {
+    Search::LimitsType limits;
+    limits.startTime = now();
+    limits.nodes     = nodes;
+    threads.start_thinking(options, position, limits, accrual);
+    wait_for_search_finished();
+    return threads.main_root_move();
+}
+
+// datagen [book FILE] [frc %] [dfrc %] [games N] [nodes N] [random PLIES] [maxstart V] [winscore V] [maxplies N] [seed N] [file NAME]
+void Engine::datagen(std::istream& is) {
+
+    Settings s;
+    if (!read_settings(is, "datagen", false, s))
+        return;
 
     wait_for_search_finished();
     verify_network();
@@ -180,10 +328,8 @@ void Engine::datagen(std::istream& is) {
         return;
     }
 
-    std::vector<std::string> openings;
-    if (s.book.empty())
-        openings.push_back(START_FEN);
-    else if ((openings = read_book(s.book)).empty())
+    const auto openings = s.book.empty() ? std::vector<std::string>{START_FEN} : read_book(s.book);
+    if (openings.empty())
     {
         sync_cout << "info string datagen: no opening found in " << s.book << sync_endl;
         return;
@@ -196,123 +342,140 @@ void Engine::datagen(std::istream& is) {
         return;
     }
 
-    // The search is silent
-    updateContext.onUpdateNoMoves = [](const auto&) {};
-    updateContext.onUpdateFull    = [](const auto&) {};
-    updateContext.onIter          = [](const auto&) {};
-    updateContext.onBestmove      = [](const auto&, const auto&) {};
+    silence();
 
-    // Seeds which follow each other must give unrelated games
-    PRNG rng(make_key(s.seed) | 1);
-    for (int i = 0; i < 16; ++i)
-        rng.rand<u64>();
-
-    Search::LimitsType limits;
-    limits.nodes = s.nodes;
-
-    u64 played = 0, positions = 0;
+    PRNG rng    = make_rng(s.seed);
+    u64  played = 0, positions = 0;
 
     while (played < s.games)
     {
-        const int  percent = int(rng.rand<u64>() % 100);
-        const bool isFrc   = percent < s.frc + s.dfrc;
-
-        pos.set(isFrc ? random_frc(rng, percent >= s.frc) : openings[rng.rand<u64>() % openings.size()],
-                isFrc);
-        rmobAccrual = 0;
-
-        // One more random move in half of the games, so that both sides start as often
-        const int randomPlies = s.randomPlies + int(rng.rand<u64>() >> 63);
-        bool      valid       = true;
-
-        for (int i = 0; valid && i < randomPlies; ++i)
-        {
-            const MoveList<ALL> moves(pos);
-            if ((valid = moves.size() > 0))
-                rmobAccrual =
-                  Rmob::do_move(pos, *(moves.begin() + rng.rand<u64>() % moves.size()), rmobAccrual);
-        }
-
-        if (!valid || !MoveList<ALL>(pos).size())
+        if (!random_opening(pos, rng, s, openings))
             continue;
 
-        // The accrual of the random moves is forgotten
-        pos.set(pos.fen(), isFrc);
-        rmobAccrual = 0;
-
-        tt.clear(threads);
-        threads.clear();
-        dirty = true;
+        clear_for_new_game();
 
         const std::string startFen = pos.fen();
-        std::string       record;
-        int               result = 0, winning = 0, plies = 0;
-        char              end = 0;
+        const Game        game     = play_game(pos, s, cardinality, [&](Position& p, int accrual) {
+            return search_rmob_game(p, accrual, s.nodes);
+        });
 
-        while (!end)
-        {
-            const int  us    = pos.side_to_move() == WHITE ? 1 : -1;
-            const bool empty = !MoveList<ALL>(pos).size();
-
-            if (empty)
-            {
-                end    = pos.checkers() ? 'M' : 'S';
-                result = -us * (pos.checkers() ? Rmob::SCORE_MATE : Rmob::SCORE_STALEMATE);
-                break;
-            }
-
-            // Threefold repetitions only, as nothing was searched before this position
-            if (pos.is_draw(0) || plies >= s.maxPlies)
-            {
-                end    = plies >= s.maxPlies ? 'L' : pos.rule50_count() > 99 ? 'F' : 'R';
-                result = us * Rmob::accrual_with_own_mobility(pos, rmobAccrual);
-                break;
-            }
-
-            threads.start_thinking(options, pos, limits, rmobAccrual);
-            wait_for_search_finished();
-
-            const Search::RootMove& best  = threads.main_root_move();
-            const Move              move  = best.pv[0];
-            const Value             score = best.score;
-
-            if (!plies && std::abs(score) > s.maxStart)
-                break;
-
-            record += (plies ? " " : "") + UCIEngine::move(move, isFrc) + ":" + std::to_string(score)
-                    + ":" + std::to_string(conceded(pos));
-
-            // Mates and tablebase wins are proven. Otherwise both sides have to agree for some time.
-            const int sign = us * (score > 0 ? 1 : -1);
-            winning        = std::abs(score) < s.winScore ? 0 : winning * sign > 0 ? winning + sign : sign;
-
-            rmobAccrual = Rmob::do_move(pos, move, rmobAccrual);
-            ++plies;
-
-            if (is_decisive(score) || std::abs(winning) >= WIN_PLIES)
-            {
-                end    = 'W';
-                result = sign * Rmob::SCORE_MATE;
-            }
-            else if (int tb; !pos.rule50_count() && pos.count<ALL_PIECES>() <= cardinality
-                             && !pos.can_castle(ANY_CASTLING) && Rmob::probe(pos, tb))
-            {
-                end    = 'T';
-                result = -us * tb;
-            }
-        }
-
-        if (!end)
+        if (!game.end)
             continue;
 
-        out << startFen << '|' << result << '|' << end << '|' << record << '|' << conceded(pos)
+        out << startFen << '|' << game.result << '|' << game.end << '|' << game.record << '|' << conceded(pos)
             << std::endl;
         ++played;
-        positions += plies;
+        positions += game.plies;
     }
 
-    sync_cout << "info string datagen: " << played << " games, " << positions << " positions"
-              << sync_endl;
+    rmobAccrual = 0;
+
+    sync_cout << "info string datagen: " << played << " games, " << positions << " positions" << sync_endl;
+}
+
+// rmobmatch a STALEMATE G1 DECAY MATERIAL b STALEMATE G1 DECAY MATERIAL [pairs N] and the options of datagen, except games
+// and file
+//
+// Plays pairs of games from the same position between two sets of values (see Rmob::ValueParams), which play each side
+// once. Everything else is the same for both. The points are the ones of reset mobility: 0.5 + 0.5 * 2^(-2G).
+//
+// With d the points of a minus the ones of b in a pair, between -2 and 2, prints
+//
+//     rmobmatch pairs N sum SUM_OF_D squares SUM_OF_D^2 different PAIRS_WITH_DIFFERENT_GAMES plies PLIES
+void Engine::rmobmatch(std::istream& is) {
+
+    Settings s;
+    if (!read_settings(is, "rmobmatch", true, s))
+        return;
+
+    wait_for_search_finished();
+    verify_network();
+
+    const int cardinality = Rmob::config(options, 0).cardinality;
+    if (!cardinality)
+    {
+        sync_cout << "info string rmobmatch: set RmobPath first" << sync_endl;
+        return;
+    }
+
+    const auto openings = s.book.empty() ? std::vector<std::string>{START_FEN} : read_book(s.book);
+    if (openings.empty())
+    {
+        sync_cout << "info string rmobmatch: no opening found in " << s.book << sync_endl;
+        return;
+    }
+
+    // Each side has its own hash table and histories. The tablebases are shared, so their paths are not set again.
+    if (!opponent)
+        opponent = std::make_unique<Engine>(binaryDirectory / "opponent");
+    opponent->onVerifyNetwork = [](std::string_view) {};
+    for (const auto& [name, option] : options.options_map)
+        if (option.type != "button" && name != "RmobPath" && name != "SyzygyPath" && name != "Debug Log File"
+            && opponent->options[name].currentValue != option.currentValue)
+        {
+            std::istringstream command("name " + name + " value " + option.currentValue);
+            opponent->options.setoption(command);
+        }
+    opponent->verify_network();
+
+    silence();
+    opponent->silence();
+
+    const Rmob::ValueTable tables[2]  = {Rmob::make_value_table(s.a), Rmob::make_value_table(s.b)};
+    Engine* const          engines[2] = {this, opponent.get()};
+
+    PRNG   rng    = make_rng(s.seed);
+    u64    played = 0, different = 0, plies = 0;
+    double sum = 0, squares = 0;
+
+    while (played < s.pairs)
+    {
+        if (!random_opening(pos, rng, s, openings))
+            continue;
+
+        const std::string startFen = pos.fen();
+        const bool        isFrc    = pos.is_chess960();
+        Game              games[2];
+        double            d     = 0;
+        bool              valid = true;
+
+        for (int white = 0; valid && white < 2; ++white)  // side which has White: 0 for a
+        {
+            pos.set(startFen, isFrc);
+            for (Engine* engine : engines)
+                engine->clear_for_new_game();
+
+            Game& game = games[white];
+            game       = play_game(pos, s, cardinality, [&](Position& p, int accrual) {
+                const int side = p.side_to_move() == WHITE ? white : 1 - white;
+                Rmob::set_values(&tables[side]);
+                return engines[side]->search_rmob_game(p, accrual, s.nodes);
+            });
+
+            // Points of White minus the ones of Black
+            const double excess = !game.result ? 0 : std::exp2(std::abs(game.result) - Rmob::SCORE_MATE);
+            d += (game.result > 0) == (white == 0) ? excess : -excess;
+            valid = game.end;
+        }
+
+        if (!valid)
+            continue;
+
+        ++played;
+        sum += d;
+        squares += d * d;
+        different += games[0].record != games[1].record;
+        plies += games[0].plies + games[1].plies;
+    }
+
+    Rmob::set_values(nullptr);
+    rmobAccrual = 0;
+
+    std::ostringstream line;
+    line.precision(12);
+    line << "rmobmatch pairs " << played << " sum " << sum << " squares " << squares << " different " << different
+         << " plies " << plies;
+    sync_cout << line.str() << sync_endl;
 }
 
 }  // namespace Stockfish

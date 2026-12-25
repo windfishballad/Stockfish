@@ -107,6 +107,9 @@ class Engine {
     // Plays games to train the network for reset mobility, see rmob/datagen.cpp
     void datagen(std::istream& is);
 
+    // Plays a match between two sets of values for the reset mobility scores, see rmob/datagen.cpp
+    void rmobmatch(std::istream& is);
+
     const OptionsMap& get_options() const;
     OptionsMap&       get_options();
 
@@ -123,6 +126,10 @@ class Engine {
 
    private:
     LazyNumaReplicatedSystemWide<Eval::NNUE::Network> load_default_network();
+
+    void silence();  // the searches don't print anything any more
+    void clear_for_new_game();
+    Search::RootMove search_rmob_game(Position& position, int accrual, u64 nodes);
 
     const std::filesystem::path binaryDirectory;
 
@@ -141,6 +148,8 @@ class Engine {
     Search::SearchManager::UpdateContext  updateContext;
     std::function<void(std::string_view)> onVerifyNetwork;
     std::map<NumaIndex, SharedHistories>  sharedHists;
+
+    std::unique_ptr<Engine> opponent;  // for rmobmatch
 };
 
 }  // namespace Stockfish

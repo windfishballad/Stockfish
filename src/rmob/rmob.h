@@ -19,6 +19,7 @@
 #ifndef RMOB_H_INCLUDED
 #define RMOB_H_INCLUDED
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -115,6 +116,25 @@ bool rank_root_moves(Position& pos, Search::RootMoves& rootMoves, int accrual, s
 // The evaluation for which the win rate model expects the same result as a reset mobility score, given
 // the material on the board. It is only meant for scores which are not mates.
 Value to_value(int score, const Position& pos);
+
+// What these evaluations are, in percent of the ones of the win rate model. Found by tuning, see tools/rmob_tune.py
+struct ValueParams {
+    double stalemate = 100;  // for G0.5
+    double g1        = 100;  // for G1 and the following ones
+    double decay     = 100;  // the ones after G1 are multiplied by this for each half point of G
+    double material  = 0;    // added with the largest material count, in proportion for the others. None in endgames
+};
+
+// The win rate model is constant below and above these material counts, so this covers all the possible ones
+constexpr int MIN_MATERIAL = 17;
+constexpr int MAX_MATERIAL = 78;
+
+using ValueTable = std::array<std::array<i16, SCORE_MATE>, MAX_MATERIAL - MIN_MATERIAL + 1>;
+
+ValueTable make_value_table(const ValueParams& params);
+
+// Changes the evaluations used by to_value, or restores the default ones with nullptr. Not during a search.
+void set_values(const ValueTable* table);
 
 // With a komi, result of a reset mobility score for the side to move: 1 for a win, 0 for a draw, -1 for a loss
 int komi_result(int score, const Position& pos);

@@ -146,6 +146,7 @@ class ThreadPool {
     u64                    tb_hits() const;
     u64                    rmob_tb_hits() const;
     Thread*                get_best_thread() const;
+    const Search::RootMove& main_root_move() const { return main_thread()->worker->rootMoves[0]; }
     void                   start_searching();
     void                   wait_for_search_finished() const;
 

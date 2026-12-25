@@ -104,6 +104,9 @@ class Engine {
 
     void trace_eval() const;
 
+    // Plays games to train the network for reset mobility, see rmob/datagen.cpp
+    void datagen(std::istream& is);
+
     const OptionsMap& get_options() const;
     OptionsMap&       get_options();
 

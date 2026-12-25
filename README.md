@@ -83,6 +83,30 @@ Black wins. It is given with each `go` command:
 - It is ignored, with an `info string`, if there are no reset mobility
   tablebases.
 
+### Training data for reset mobility
+
+The `datagen` command plays games against itself with one thread, and adds them to a text file:
+
+```
+setoption name RmobPath value /tables/rMob
+datagen games 1000 nodes 5000 seed 1 file games1.txt
+```
+
+| Argument | Default | |
+|---|---|---|
+| `games`, `nodes` | 100, 5000 | Number of games, and nodes for each move |
+| `seed` | 1 | Has to be different for each process |
+| `book` | | File of openings, FEN or EPD. The starting position without it |
+| `random` | 8 | Random moves after the opening, or one more |
+| `frc`, `dfrc` | 0 | Percentages of the games from a random Chess960 position, the same or a different one for each side |
+| `maxstart` | 300 | Largest evaluation at the start, in internal units |
+| `winscore` | 3000 | Evaluation of a won game, if it lasts for 6 plies |
+
+The games end as soon as they reach the tablebases. The format is described in `src/rmob/datagen.cpp`. To use all the
+processors, start one process for each of them, with `NumaPolicy` set to `none` and a small `Hash`.
+
+`tools/rmob_binpack.cpp` turns these games into a binpack for [nnue-pytorch][nnue-pytorch-link].
+
 ## Files
 
 This distribution of Stockfish consists of the following files:
@@ -200,5 +224,6 @@ project][lc0-data-link], which is made available under the [Open Database Licens
 [license-badge]:      https://img.shields.io/github/license/official-stockfish/Stockfish?style=for-the-badge&label=license&color=success
 [release-badge]:      https://img.shields.io/github/v/release/official-stockfish/Stockfish?style=for-the-badge&label=official%20release
 [website-badge]:      https://img.shields.io/website?style=for-the-badge&down_color=red&down_message=Offline&label=website&up_color=success&up_message=Online&url=https%3A%2F%2Fstockfishchess.org
+[nnue-pytorch-link]: https://github.com/official-stockfish/nnue-pytorch
 [rmob-link]:         https://wiki.chessdom.org/R-Mobility
 [rmobtb-link]:       https://github.com/windfishballad/rmobTB

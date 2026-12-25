@@ -36,7 +36,7 @@ int MaxCardinality;
 int ActiveCardinality;
 int Komi;
 Key KomiKey;
-int TrackedMobility = MIN_TRACKED_MOBILITY;
+int TrackedMobility = DEFAULT_TRACKED_MOBILITY;
 
 namespace {
 
@@ -163,7 +163,7 @@ Config config(const OptionsMap& options, int komi) {
 
     Komi            = config.cardinality ? komi : 0;
     KomiKey         = Komi ? make_key(2000 + Komi) : 0;
-    TrackedMobility = std::max(std::abs(Komi) / 4, MIN_TRACKED_MOBILITY);
+    TrackedMobility = Komi ? std::abs(Komi) / 4 : DEFAULT_TRACKED_MOBILITY;
 
     return config;
 }

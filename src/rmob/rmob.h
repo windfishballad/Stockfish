@@ -73,8 +73,9 @@ constexpr int KOMI_MATE_ONLY = 1;
 extern Key KomiKey;
 
 // Positions keep track of the accrual during the search, but only up to this number of legal moves. Without a komi these
-// are G1, G1.5, G2 and G2.5, as the others are worth nearly nothing. With one, those which don't lose for the side which gives it.
-constexpr int MIN_TRACKED_MOBILITY = 2;
+// are G1 to G5.5, as the others are worth nearly nothing. With one, only those which don't lose for the side which gives
+// it: none if the komi is less than G1.
+constexpr int DEFAULT_TRACKED_MOBILITY = 5;
 extern int    TrackedMobility;
 
 void   init(const std::string& paths);

@@ -185,6 +185,7 @@ struct LimitsType {
         time[WHITE] = time[BLACK] = inc[WHITE] = inc[BLACK] = npmsec = movetime = TimePoint(0);
         movestogo = depth = mate = perft = infinite = 0;
         nodes                                       = 0;
+        komi                                        = 0;
         ponderMode                                  = false;
     }
 
@@ -195,6 +196,7 @@ struct LimitsType {
     int                      movestogo, depth, mate, perft, infinite;
     u64                      nodes;
     bool                     ponderMode;
+    int                      komi;  // reset mobility komi in quarters of G, 0 if there is none
 };
 
 

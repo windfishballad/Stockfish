@@ -312,7 +312,10 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
             rootMoves.emplace_back(m);
 
     // If the reset mobility tablebases cover the position, the best move is played without searching
-    Rmob::Config rmobConfig = Rmob::config(options);
+    Rmob::Config rmobConfig = Rmob::config(options, limits.komi);
+
+    if (limits.komi && !Rmob::Komi)
+        sync_cout << "info string The komi is ignored without reset mobility tablebases" << sync_endl;
 
     rmobConfig.rootSolved = pos.count<ALL_PIECES>() <= rmobConfig.cardinality
                          && !pos.can_castle(ANY_CASTLING)
@@ -338,6 +341,8 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         }
     }
 
+    const int trackedAccrual = Rmob::tracked_accrual(pos, rmobAccrual);
+
     for (auto&& th : threads)
     {
         th->run_custom_job([&]() {
@@ -349,6 +354,8 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
             th->worker->rootMoves                                                = rootMoves;
             th->worker->rootPos.set(pos.fen(), pos.is_chess960());
             th->worker->rootPos.copy_state_infos(pos);
+            if (rmobConfig.cardinality)
+                th->worker->rootPos.set_tracked_accrual(trackedAccrual);
             th->worker->tbConfig   = tbConfig;
             th->worker->rmobConfig = rmobConfig;
         });

@@ -191,12 +191,20 @@ bool can_probe_rmob(const Position& pos, Depth depth, const Rmob::Config& config
 }
 
 std::pair<Value, Bound> rmob_score(int score, const Position& pos, int ply) {
-    if (score == -Rmob::SCORE_MATE)
-        return {-VALUE_TB + ply, BOUND_UPPER};
-    if (score == Rmob::SCORE_MATE)
-        return {VALUE_TB - ply, BOUND_LOWER};
 
-    return {Rmob::to_value(score, pos), BOUND_EXACT};
+    const bool isMate = std::abs(score) == Rmob::SCORE_MATE;
+
+    if (!isMate && !Rmob::Komi)
+        return {Rmob::to_value(score, pos), BOUND_EXACT};
+
+    // With a komi, a win or a loss is worth a mate
+    const int result = isMate ? score : Rmob::komi_result(score, pos);
+    if (result > 0)
+        return {VALUE_TB - ply, BOUND_LOWER};
+    if (result < 0)
+        return {-VALUE_TB + ply, BOUND_UPPER};
+
+    return {VALUE_DRAW, BOUND_EXACT};
 }
 
 // Add a small random component to draw evaluations to avoid 3-fold blindness
@@ -204,8 +212,8 @@ Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 
 // Repetitions and draws by the 50-move rule are worth the accrual of the position. Repeating a
 // position doesn't change it, so this is also the value of an upcoming repetition.
-Value value_draw(usize nodes, const Position& pos) {
-    return Rmob::draw_value(pos.accrual(), pos) + value_draw(nodes);
+Value value_draw(usize nodes, const Position& pos, int ply) {
+    return Rmob::draw_value(pos.accrual(), pos, ply) + value_draw(nodes);
 }
 Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
@@ -369,7 +377,7 @@ void Search::Worker::start_searching() {
     if (rootMoves.empty())
     {
         main_manager()->updates.onUpdateNoMoves(
-          {0, {rootPos.checkers() ? -VALUE_MATE : Rmob::stalemated_value(rootPos), rootPos}});
+          {0, {rootPos.checkers() ? -VALUE_MATE : Rmob::stalemated_value(rootPos, 0), rootPos}});
         // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
         while (!threads.stop && (main_manager()->ponder || limits.infinite))
         {}
@@ -898,13 +906,13 @@ Value Search::Worker::search(
 
     // With reset mobility a stalemate is better than any other draw for the side which delivers it
     if (!rootNode && rmobConfig.cardinality && pos.is_stalemate())
-        return Rmob::stalemated_value(pos);
+        return Rmob::stalemated_value(pos, ss->ply);
 
     // Check if we have an upcoming move that draws by repetition
-    if (!rootNode && alpha < Rmob::draw_value(pos.accrual(), pos)
+    if (!rootNode && alpha < Rmob::draw_value(pos.accrual(), pos, ss->ply)
         && pos.upcoming_repetition(ss->ply))
     {
-        alpha = value_draw(nodes, pos);
+        alpha = value_draw(nodes, pos, ss->ply);
         if (alpha >= beta)
             return alpha;
     }
@@ -940,7 +948,7 @@ Value Search::Worker::search(
         // Step 2. Check for aborted search or immediate draw
         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
             || ss->ply >= MAX_PLY)
-            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes, pos);
+            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes, pos, ss->ply);
 
         // Step 3. Mate distance pruning. Even if we mate at the next move our score
         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
@@ -1400,7 +1408,7 @@ moves_loop:  // When in check, search starts here
                 // SEE based pruning for captures and checks.
                 // Avoid pruning sacrifices of our last piece for stalemate.
                 int margin = 173 * depth + captHist * 33 / 1024;
-                if ((alpha >= Rmob::stalemated_value(pos) || pos.non_pawn_material(us) != PieceValue[movedPiece])
+                if ((alpha >= Rmob::stalemated_value(pos, ss->ply) || pos.non_pawn_material(us) != PieceValue[movedPiece])
                     && !pos.see_ge(move, -margin))
                     continue;
             }
@@ -1833,13 +1841,13 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         if (PvNode)
             ss->pv->clear();
-        return Rmob::stalemated_value(pos);
+        return Rmob::stalemated_value(pos, ss->ply);
     }
 
     // Check if we have an upcoming move that draws by repetition
-    if (alpha < Rmob::draw_value(pos.accrual(), pos) && pos.upcoming_repetition(ss->ply))
+    if (alpha < Rmob::draw_value(pos.accrual(), pos, ss->ply) && pos.upcoming_repetition(ss->ply))
     {
-        alpha = value_draw(nodes, pos);
+        alpha = value_draw(nodes, pos, ss->ply);
         if (alpha >= beta)
             return alpha;
     }
@@ -1868,7 +1876,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Step 2. Check for an immediate draw or maximum ply reached
     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
         return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos)
-                                                    : Rmob::draw_value(pos.accrual(), pos);
+                                                    : Rmob::draw_value(pos.accrual(), pos, ss->ply);
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 

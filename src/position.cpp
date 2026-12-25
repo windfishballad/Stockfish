@@ -658,10 +658,10 @@ void Position::set_state() const {
 
 
 // Sets the tracked accrual, given the one before counting what the side to move concedes in this position.
-// It is enough to know if there are 1, 2 or more legal moves. Also detects stalemates.
+// It is enough to know the number of legal moves up to Rmob::TrackedMobility. Also detects stalemates.
 void Position::set_accrual(int accrual) const {
 
-    constexpr int ENOUGH = Rmob::TRACKED_MOBILITY + 1;
+    const int ENOUGH = Rmob::TrackedMobility + 1;
 
     const Color us = sideToMove;
 

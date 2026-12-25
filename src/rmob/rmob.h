@@ -61,8 +61,26 @@ extern int MaxCardinality;
 // the search if it is not 0. The 50-move rule does not apply to positions with this number of pieces or less.
 extern int ActiveCardinality;
 
+// With a komi, White wins if it has secured a better reset mobility than the komi, draws if it is equal, and loses
+// otherwise. In quarters of G: G3.75 is 15, and never gives a draw. 0 if there is no komi.
+extern int Komi;
+
+// Separates the entries of the hash table made with different komis
+extern Key KomiKey;
+
+// Positions keep track of the accrual during the search, but only up to this number of legal moves. Without a komi these
+// are G1, G1.5, G2 and G2.5, as the others are worth nearly nothing. With one, those which don't lose for White.
+constexpr int MIN_TRACKED_MOBILITY = 2;
+extern int    TrackedMobility;
+
 void   init(const std::string& paths);
-Config config(const OptionsMap& options);  // also sets ActiveCardinality
+
+// Reads a komi, for instance 3.75 or G3.75, in quarters of G. Returns false if it isn't valid.
+bool parse_komi(const std::string& text, int& komi);
+
+
+// For a new search, with the komi of the go command. Also sets ActiveCardinality, Komi, KomiKey and TrackedMobility.
+Config config(const OptionsMap& options, int komi);
 
 // Score of a position just after a capture or a pawn move. Returns false if there is no table for it.
 bool probe(const Position& pos, int& score);
@@ -73,15 +91,14 @@ bool probe(const Position& pos, int& score);
 // Accrual including what the side to move concedes in this position
 int accrual_with_own_mobility(const Position& pos, int accrual);
 
-// Positions keep track of the accrual during the search, but only up to this number of legal moves: G1, G1.5, G2 and G2.5.
-// It is 0 if neither side has conceded that much, even if there is a lesser one.
-constexpr int TRACKED_MOBILITY = 2;
-
 // Same as accrual_with_own_mobility, given the number of legal moves
 constexpr int add_mobility(int accrual, int count, bool inCheck) {
     const int conceded = SCORE_MATE - 2 * count - !inCheck;
     return conceded > (accrual < 0 ? -accrual : accrual) ? -conceded : accrual;
 }
+
+// Same, but 0 if it is not tracked. For the root position, which is set before the komi is known.
+int tracked_accrual(const Position& pos, int accrual);
 
 // Plays a move and returns the accrual for the other side
 int do_move(Position& pos, Move move, int accrual);
@@ -94,17 +111,32 @@ bool rank_root_moves(Position& pos, Search::RootMoves& rootMoves, int accrual, s
 // the material on the board. It is only meant for scores which are not mates.
 Value to_value(int score, const Position& pos);
 
-// Value of a repetition or of a draw by the 50-move rule: the best reset mobility secured so far, if it is tracked
-inline Value draw_value(int trackedAccrual, const Position& pos) {
-    return trackedAccrual && ActiveCardinality ? to_value(trackedAccrual, pos) : VALUE_DRAW;
+// With a komi, result of a reset mobility score for the side to move: 1 for a win, 0 for a draw, -1 for a loss
+int komi_result(int score, const Position& pos);
+
+// Value of a repetition or of a draw by the 50-move rule: the best reset mobility secured so far, if it is tracked.
+// With a komi it is won or lost like a mate, unless the accrual is equal to the komi. The distance to the end of the game
+// is not known, so these are tablebase wins and losses. If the accrual is not tracked White loses.
+inline Value draw_value(int trackedAccrual, const Position& pos, int ply) {
+    if (!ActiveCardinality)
+        return VALUE_DRAW;
+    if (Komi)
+        return komi_result(trackedAccrual, pos) * (VALUE_TB - ply);
+    return trackedAccrual ? to_value(trackedAccrual, pos) : VALUE_DRAW;
 }
 
-// A drawn position can't be worth more than a stalemate
-inline Value max_draw_value(const Position& pos) { return to_value(SCORE_STALEMATE, pos); }
+// A drawn position can't be worth more than a stalemate. With a komi it can be won or lost.
+inline Value max_draw_value(const Position& pos) {
+    return Komi ? VALUE_MATE : to_value(SCORE_STALEMATE, pos);
+}
 
-// Value of a stalemate for the side which has no legal move
-inline Value stalemated_value(const Position& pos) {
-    return ActiveCardinality ? -max_draw_value(pos) : VALUE_DRAW;
+// Value of a stalemate for the side which has no legal move. With a komi it is worth a mate.
+inline Value stalemated_value(const Position& pos, int ply) {
+    if (!ActiveCardinality)
+        return VALUE_DRAW;
+    if (Komi)
+        return komi_result(-SCORE_STALEMATE, pos) * mate_in(ply);
+    return to_value(-SCORE_STALEMATE, pos);
 }
 
 // For instance G1.5, or -G0.5 if it is conceded by the side to move

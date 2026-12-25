@@ -42,6 +42,42 @@ Stockfish with it.
 
 See also the Stockfish [documentation][wiki-usage-link] for further usage help.
 
+## Reset mobility
+
+This fork can play for [reset mobility][rmob-link], created by Aloril of the
+TCEC: if there is no mate, leave the opponent with as few legal moves as
+possible. It needs the tablebases made by [rmobTB][rmobtb-link]. Without them it
+plays like Stockfish.
+
+| UCI option | Default | Meaning |
+|---|---|---|
+| `RmobPath` | | Folders of the `.rmob`, `.dto` and `.xtra` files, separated by `:` |
+| `RmobProbeDepth` | 1 | Minimum depth to probe the largest tablebases in the search |
+| `RmobProbeLimit` | 6 | Largest number of pieces to probe, 0 to turn reset mobility off |
+
+- If the tablebases cover the position, the best move is played at once.
+  Otherwise they are probed during the search. The `info` lines count these
+  probes in `rmobtbhits`.
+- Syzygy tablebases can be used at the same time. Their draws are searched
+  further, as they are not all equal.
+- There is no 50-move rule in the positions covered by the tablebases.
+
+### Komi
+
+With a komi, White has to get a better reset mobility than the komi, otherwise
+Black wins. It is given with each `go` command:
+
+    go wtime 60000 btime 60000 winc 1000 binc 1000 komi 3.75
+
+- With `komi 3.75`, White wins with G3.5 or lower, and there is no draw. With
+  `komi 3.5`, White wins with G3 or lower, and draws with exactly G3.5.
+- It has to be a multiple of 0.25, below 64. Without `komi`, or with `komi 0`,
+  there is none.
+- Games won or lost by the komi are scored like mates: the distance is only
+  exact if the tablebases cover the position.
+- It is ignored, with an `info string`, if there are no reset mobility
+  tablebases.
+
 ## Files
 
 This distribution of Stockfish consists of the following files:
@@ -159,3 +195,5 @@ project][lc0-data-link], which is made available under the [Open Database Licens
 [license-badge]:      https://img.shields.io/github/license/official-stockfish/Stockfish?style=for-the-badge&label=license&color=success
 [release-badge]:      https://img.shields.io/github/v/release/official-stockfish/Stockfish?style=for-the-badge&label=official%20release
 [website-badge]:      https://img.shields.io/website?style=for-the-badge&down_color=red&down_message=Offline&label=website&up_color=success&up_message=Online&url=https%3A%2F%2Fstockfishchess.org
+[rmob-link]:         https://wiki.chessdom.org/R-Mobility
+[rmobtb-link]:       https://github.com/windfishballad/rmobTB

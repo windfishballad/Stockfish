@@ -166,6 +166,7 @@ class Position {
     int   effective_rule50() const;
     int   accrual() const;
     bool  is_stalemate() const;
+    void  set_tracked_accrual(int accrual);
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
     int   rep_window() const;
@@ -327,6 +328,8 @@ inline Key Position::adjust_key50(Key k) const {
     if (st->accrual && Rmob::ActiveCardinality)
         k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual)));
 
+    k ^= Rmob::KomiKey;
+
     return st->rule50 < 14 - AfterMove || !has_rule50()
            ? k
            : k ^ make_key((st->rule50 - (14 - AfterMove)) / 8) << 1;
@@ -360,9 +363,11 @@ inline bool Position::has_rule50() const {
 inline int Position::effective_rule50() const { return has_rule50() ? st->rule50 : 0; }
 
 // Best reset mobility secured since the last capture or pawn move, including the mobility of the side to move
-// in this position, if it is G2.5 or better, or else 0. On the scale of Rmob scores, negative if it is conceded
+// in this position, if it is tracked (see Rmob::TrackedMobility), or else 0. On the scale of Rmob scores, negative if it is conceded
 // by the side to move.
 inline int Position::accrual() const { return st->accrual; }
+
+inline void Position::set_tracked_accrual(int accrual) { st->accrual = accrual; }
 
 // Exact, except after a null move where it is always false
 inline bool Position::is_stalemate() const { return st->stalemate; }

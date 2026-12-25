@@ -34,6 +34,9 @@ namespace Stockfish::Rmob {
 
 int MaxCardinality;
 int ActiveCardinality;
+int Komi;
+Key KomiKey;
+int TrackedMobility = MIN_TRACKED_MOBILITY;
 
 namespace {
 
@@ -111,13 +114,20 @@ bool is_better(const Outcome& a, const Outcome& b, int accrual) {
 
 Value to_root_value(const Outcome& o, const Position& pos) {
 
-    if (std::abs(o.score) != SCORE_MATE)
+    const bool isMate = std::abs(o.score) == SCORE_MATE;
+
+    if (!isMate && !Komi)
         return to_value(o.score, pos);
 
+    // With a komi, the distance is the one to the objective, which can already be reached
+    const int result = isMate ? (o.score > 0 ? 1 : -1) : komi_result(o.score, pos);
+    if (!result)
+        return VALUE_DRAW;
+
     // The distance to a mate is exact, but it can be too long to be a mate score
-    const int   plies = o.score > 0 ? 2 * o.dto - 1 : 2 * o.dto;
+    const int   plies = result > 0 ? std::max(2 * o.dto - 1, 1) : std::max(2 * o.dto, 2);
     const Value value = plies < MAX_PLY ? VALUE_MATE - plies : VALUE_TB_WIN_IN_MAX_PLY;
-    return o.score > 0 ? value : -value;
+    return result * value;
 }
 
 }  // namespace
@@ -128,11 +138,31 @@ void init(const std::string& paths) {
     MaxCardinality = paths.empty() || paths == "<empty>" ? 0 : rmob_init(paths.c_str());
 }
 
-Config config(const OptionsMap& options) {
+bool parse_komi(const std::string& text, int& komi) {
+
+    const bool   prefix = !text.empty() && (text[0] == 'G' || text[0] == 'g');
+    const char*  begin  = text.c_str() + prefix;
+    char*        end;
+    const double g = std::strtod(begin, &end);
+
+    // The negated condition also rejects NaN
+    if (end == begin || *end || !(g >= 0 && g < 64) || 4 * g != std::floor(4 * g))
+        return false;
+
+    komi = int(4 * g);
+    return true;
+}
+
+Config config(const OptionsMap& options, int komi) {
     Config config;
     config.cardinality = std::min(int(options["RmobProbeLimit"]), MaxCardinality);
     config.probeDepth  = Depth(int(options["RmobProbeDepth"]));
     ActiveCardinality  = config.cardinality;
+
+    Komi            = config.cardinality ? komi : 0;
+    KomiKey         = Komi ? make_key(2000 + Komi) : 0;
+    TrackedMobility = std::max(Komi / 4, MIN_TRACKED_MOBILITY);
+
     return config;
 }
 
@@ -152,6 +182,11 @@ int accrual_with_own_mobility(const Position& pos, int accrual) {
         return accrual;
 
     return add_mobility(accrual, count, pos.checkers());
+}
+
+int tracked_accrual(const Position& pos, int accrual) {
+    accrual = accrual_with_own_mobility(pos, accrual);
+    return (SCORE_MATE - std::abs(accrual)) / 2 <= TrackedMobility ? accrual : 0;
 }
 
 int do_move(Position& pos, Move move, int accrual) {
@@ -200,7 +235,23 @@ bool rank_root_moves(Position& pos, Search::RootMoves& rootMoves, int accrual, s
 
     info = "rmob " + to_string(ranked[0].first.score) + " in " + std::to_string(ranked[0].first.dto)
          + " accrual " + (accrual ? to_string(accrual) : "none");
+    if (Komi)
+    {
+        const int result = komi_result(ranked[0].first.score, pos);
+        info += std::string(" komi ") + (result > 0 ? "win" : result < 0 ? "loss" : "draw");
+    }
     return true;
+}
+
+int komi_result(int score, const Position& pos) {
+
+    const bool white   = pos.side_to_move() == WHITE;
+    const int  secured = white ? score : -score;  // by White
+
+    // In quarters of G. If White has not secured anything, it loses.
+    const int g      = secured > 0 ? 2 * (SCORE_MATE - secured) : Komi + 1;
+    const int result = (g < Komi) - (g > Komi);
+    return white ? result : -result;
 }
 
 Value to_value(int score, const Position& pos) {

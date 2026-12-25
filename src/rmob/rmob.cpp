@@ -140,16 +140,18 @@ void init(const std::string& paths) {
 
 bool parse_komi(const std::string& text, int& komi) {
 
-    const bool   prefix = !text.empty() && (text[0] == 'G' || text[0] == 'g');
-    const char*  begin  = text.c_str() + prefix;
+    const bool   negative = !text.empty() && text[0] == '-';
+    const char*  begin    = text.c_str() + negative;
     char*        end;
+
+    begin += *begin == 'G' || *begin == 'g';
     const double g = std::strtod(begin, &end);
 
     // The negated condition also rejects NaN
-    if (end == begin || *end || !(g >= 0 && g < 64) || 4 * g != std::floor(4 * g))
+    if (*begin == '-' || end == begin || *end || !(g >= 0 && g < 64) || 4 * g != std::floor(4 * g))
         return false;
 
-    komi = int(4 * g);
+    komi = negative ? -int(4 * g) : int(4 * g);
     return true;
 }
 
@@ -161,7 +163,7 @@ Config config(const OptionsMap& options, int komi) {
 
     Komi            = config.cardinality ? komi : 0;
     KomiKey         = Komi ? make_key(2000 + Komi) : 0;
-    TrackedMobility = std::max(Komi / 4, MIN_TRACKED_MOBILITY);
+    TrackedMobility = std::max(std::abs(Komi) / 4, MIN_TRACKED_MOBILITY);
 
     return config;
 }
@@ -245,13 +247,15 @@ bool rank_root_moves(Position& pos, Search::RootMoves& rootMoves, int accrual, s
 
 int komi_result(int score, const Position& pos) {
 
-    const bool white   = pos.side_to_move() == WHITE;
-    const int  secured = white ? score : -score;  // by White
+    // The side which gives the komi has to secure better. It is White if the komi is positive.
+    const int  komi    = std::abs(Komi);
+    const bool gives   = pos.side_to_move() == (Komi > 0 ? WHITE : BLACK);
+    const int  secured = gives ? score : -score;
 
-    // In quarters of G. If White has not secured anything, it loses.
-    const int g      = secured > 0 ? 2 * (SCORE_MATE - secured) : Komi + 1;
-    const int result = (g < Komi) - (g > Komi);
-    return white ? result : -result;
+    // In quarters of G. If this side has not secured anything, it loses.
+    const int g      = secured > 0 ? 2 * (SCORE_MATE - secured) : komi + 1;
+    const int result = (g < komi) - (g > komi);
+    return gives ? result : -result;
 }
 
 Value to_value(int score, const Position& pos) {

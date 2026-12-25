@@ -338,6 +338,24 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
             if (!is_decisive(rootMoves[0].tbScore))
                 tbConfig.cardinality =
                   std::min(int(options["SyzygyProbeLimit"]), Tablebases::MaxCardinality);
+
+            // If only a mate is good enough with this komi, draws are won or lost. They are still better than losses
+            // and worse than wins on the board. As in the search, a win prevented by the 50-move rule is not decided.
+            if (std::abs(Rmob::Komi) == Rmob::KOMI_MATE_ONLY)
+            {
+                const bool gives = pos.side_to_move() == (Rmob::Komi > 0 ? WHITE : BLACK);
+
+                for (auto& rm : rootMoves)
+                    if (!is_decisive(rm.tbScore)
+                        && (gives ? rm.tbScore <= VALUE_DRAW : rm.tbScore >= VALUE_DRAW))
+                    {
+                        rm.tbRank  = gives ? -1 : 1;
+                        rm.tbScore = gives ? -VALUE_TB + 1 : VALUE_TB - 1;
+                    }
+
+                std::stable_sort(rootMoves.begin(), rootMoves.end(),
+                                 [](const auto& a, const auto& b) { return a.tbRank > b.tbRank; });
+            }
         }
     }
 

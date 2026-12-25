@@ -62,20 +62,24 @@ extern int MaxCardinality;
 extern int ActiveCardinality;
 
 // With a komi, White wins if it has secured a better reset mobility than the komi, draws if it is equal, and loses
-// otherwise. In quarters of G: G3.75 is 15, and never gives a draw. 0 if there is no komi.
+// otherwise. In quarters of G: G3.75 is 15, and never gives a draw. 0 if there is no komi. If it is negative Black has to
+// secure better, and White wins otherwise.
 extern int Komi;
+
+// With this komi, or its opposite, only a mate is good enough: draws are all lost for the side which gives the komi
+constexpr int KOMI_MATE_ONLY = 1;
 
 // Separates the entries of the hash table made with different komis
 extern Key KomiKey;
 
 // Positions keep track of the accrual during the search, but only up to this number of legal moves. Without a komi these
-// are G1, G1.5, G2 and G2.5, as the others are worth nearly nothing. With one, those which don't lose for White.
+// are G1, G1.5, G2 and G2.5, as the others are worth nearly nothing. With one, those which don't lose for the side which gives it.
 constexpr int MIN_TRACKED_MOBILITY = 2;
 extern int    TrackedMobility;
 
 void   init(const std::string& paths);
 
-// Reads a komi, for instance 3.75 or G3.75, in quarters of G. Returns false if it isn't valid.
+// Reads a komi, for instance 3.75, G3.75 or -3.75, in quarters of G. Returns false if it isn't valid.
 bool parse_komi(const std::string& text, int& komi);
 
 
@@ -116,7 +120,8 @@ int komi_result(int score, const Position& pos);
 
 // Value of a repetition or of a draw by the 50-move rule: the best reset mobility secured so far, if it is tracked.
 // With a komi it is won or lost like a mate, unless the accrual is equal to the komi. The distance to the end of the game
-// is not known, so these are tablebase wins and losses. If the accrual is not tracked White loses.
+// is not known, so these are tablebase wins and losses. If the accrual is not tracked, the side which gives
+// the komi loses.
 inline Value draw_value(int trackedAccrual, const Position& pos, int ply) {
     if (!ActiveCardinality)
         return VALUE_DRAW;

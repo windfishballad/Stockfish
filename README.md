@@ -71,7 +71,12 @@ Black wins. It is given with each `go` command:
 
 - With `komi 3.75`, White wins with G3.5 or lower, and there is no draw. With
   `komi 3.5`, White wins with G3 or lower, and draws with exactly G3.5.
-- It has to be a multiple of 0.25, below 64. Without `komi`, or with `komi 0`,
+- With a negative komi the sides are swapped: with `komi -3.75`, Black wins with
+  G3.5 or lower, otherwise White wins.
+- With `komi 0.25` only a mate wins for White, and all the draws are won by
+  Black. With `komi -0.25` it is the opposite. Syzygy draws are then wins and
+  losses.
+- It has to be a multiple of 0.25, between -64 and 64. Without `komi`, or with `komi 0`,
   there is none.
 - Games won or lost by the komi are scored like mates: the distance is only
   exact if the tablebases cover the position.

@@ -1128,6 +1128,19 @@ Value Search::Worker::search(
             {
                 std::tie(tbValue, bound) = tablebase_score(wdl, ss->ply, tbConfig.useRule50 && pos.has_rule50());
                 drawRange                = rmobConfig.cardinality && bound == BOUND_EXACT;
+
+                // If only a mate is good enough with this komi, a side which gives it and can't win has lost. A win which
+                // is prevented by the 50-move rule may still be one, as explained below.
+                if (drawRange && std::abs(Rmob::Komi) == Rmob::KOMI_MATE_ONLY)
+                {
+                    const bool gives = us == (Rmob::Komi > 0 ? WHITE : BLACK);
+                    if (gives ? wdl <= TB::WDLDraw : wdl >= TB::WDLDraw)
+                    {
+                        std::tie(tbValue, bound) =
+                          rmob_score(gives ? -Rmob::SCORE_MATE : Rmob::SCORE_MATE, pos, ss->ply);
+                        drawRange = false;
+                    }
+                }
                 ++tbHits;
             }
         }
@@ -2486,7 +2499,8 @@ void SearchManager::output_pv(Search::Worker&           worker,
 
         // Potentially correct and extend the PV, and in exceptional cases v.
         // Previous PVs have already been extended. Inexact flags indicate an unreliable PV.
-        if (is_decisive(v) && !is_mate_or_mated(v) && !usePreviousScore
+        // A win or a loss by the komi can be a draw for Syzygy tablebases.
+        if (!Rmob::Komi && is_decisive(v) && !is_mate_or_mated(v) && !usePreviousScore
             && (!rootMoves[i].is_inexact() || isTBScore))
             syzygy_extend_pv(worker.options, worker.limits, pos, rootMoves[i], v, multiPV);
 

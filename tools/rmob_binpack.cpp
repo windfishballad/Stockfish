@@ -7,8 +7,8 @@
 // They are mixed as expected results, with the model of the loss function of nnue-pytorch, and turned back into a score.
 // The ply is set to 9999, which tells nnue-pytorch to train on the score alone: use --tree-sample-accept 1.
 //
-// The evaluation doesn't know the accrual. So after the last capture or pawn move, the result is the best mobility
-// obtained from the position on, and not the one obtained before.
+// The evaluation doesn't know the accrual. So the positions which come after the one which gave the result, without
+// obtaining as much again, are left out.
 //
 // The network doesn't know castling rights. They are removed, as the binpack format doesn't have the ones of Chess960.
 //
@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
 
     binpack::CompressedTrainingDataEntryWriter writer(argv[arg], std::ios::trunc);
 
-    std::uint64_t games = 0, positions = 0, kept = 0, unfinished = 0;
+    std::uint64_t games = 0, positions = 0, kept = 0, late = 0, unfinished = 0;
 
     for (int file = arg + 1; file < argc; ++file)
     {
@@ -248,7 +248,8 @@ int main(int argc, char** argv) {
                 game.push_back(pos.afterMove(move));
             }
 
-            // Result of each position for White. Games which end with a draw by rule are worth the accrual
+            // Best mobility obtained from each position on, for White, if the game ends with a draw by rule. The result
+            // of the game otherwise
             const bool       byRule = end == "R" || end == "F" || end == "L";
             std::vector<int> results(plies.size() + 1, std::atoi(result.c_str()));
             if (byRule)
@@ -275,6 +276,11 @@ int main(int argc, char** argv) {
                                 && played[i].type != chess::MoveType::Promotion && played[i].type != chess::MoveType::EnPassant;
                 if (!quiet || pos.isCheck())
                     continue;
+                if (results[i] != results[0])
+                {
+                    ++late;
+                    continue;
+                }
 
                 const int    rmob = pos.sideToMove() == chess::Color::White ? results[i] : -results[i];
                 const double game_ = std::abs(rmob) == SCORE_MATE ? (rmob > 0 ? 1.0 : 0.0)
@@ -294,7 +300,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    std::cout << games << " games, " << positions << " positions, " << kept << " kept";
+    std::cout << games << " games, " << positions << " positions, " << kept << " kept, " << late
+              << " left out after the result was obtained";
     if (unfinished)
         std::cout << ", " << unfinished << " unfinished games left out";
     std::cout << "\n";

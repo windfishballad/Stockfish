@@ -43,8 +43,9 @@ static Value scale_evaluation(Value nnue, const Position& pos) {
     int material = 521 * pos.count<PAWN>() + pos.non_pawn_material();
     v += i64(material) * v / 90649;
 
-    // Damp down the evaluation linearly when shuffling
-    v -= v * pos.rule50_count() / 189;
+    // Damp down the evaluation linearly when shuffling. Without a 50-move rule this still helps to make progress
+    const int shuffling = pos.has_rule50() ? pos.rule50_count() : std::min(pos.rule50_count(), 100);
+    v -= v * shuffling / 189;
 
     // Guarantee that the evaluation does not hit the tablebase range
     v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);

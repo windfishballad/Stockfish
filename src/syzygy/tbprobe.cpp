@@ -1953,6 +1953,7 @@ Config Tablebases::rank_root_moves(const OptionsMap&            options,
 
     config.rootInTB    = false;
     config.useRule50   = bool(options["Syzygy50MoveRule"]);
+    const bool rule50  = config.useRule50 && pos.has_rule50();
     config.probeDepth  = int(options["SyzygyProbeDepth"]);
     config.cardinality = int(options["SyzygyProbeLimit"]);
 
@@ -1973,13 +1974,13 @@ Config Tablebases::rank_root_moves(const OptionsMap&            options,
 
         // Rank moves using DTZ tables, bail out if time_abort flags zeitnot
         config.rootInTB =
-          root_probe(pos, rootMoves, options["Syzygy50MoveRule"], rankDTZ, time_abort);
+          root_probe(pos, rootMoves, rule50, rankDTZ, time_abort);
 
         if (!config.rootInTB && !time_abort())
         {
             // DTZ tables are missing; try to rank moves using WDL tables
             dtz_available   = false;
-            config.rootInTB = root_probe_wdl(pos, rootMoves, options["Syzygy50MoveRule"]);
+            config.rootInTB = root_probe_wdl(pos, rootMoves, rule50);
         }
     }
 

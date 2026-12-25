@@ -80,6 +80,7 @@ PGOBENCH = $(RUN_PREFIX) ./$(EXE) bench
 SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \
 	misc.cpp movegen.cpp movepick.cpp position.cpp \
 	search.cpp thread.cpp timeman.cpp tt.cpp uci.cpp ucioption.cpp tune.cpp syzygy/tbprobe.cpp \
+	rmob/rmob.cpp rmob/rmobprobe.cpp \
 	nnue/nnue_accumulator.cpp nnue/nnue_misc.cpp nnue/network.cpp \
 	nnue/features/k32h3.cpp nnue/features/full_threats.cpp nnue/features/pp_3wide.cpp \
 	engine.cpp score.cpp memory.cpp
@@ -91,13 +92,13 @@ HEADERS = attacks.h benchmark.h bitboard.h evaluate.h geometry.h history.h misc.
 		nnue/features/pp_3wide.h nnue/layers/affine_transform.h nnue/layers/affine_transform_sparse_input.h \
 		nnue/layers/clipped_relu.h nnue/layers/sqr_clipped_relu.h nnue/nnue_accumulator.h \
 		nnue/nnue_architecture.h nnue/nnue_common.h nnue/nnue_feature_transformer.h nnue/simd.h \
-		nnue/nnz_helper.h position.h search.h syzygy/tbprobe.h thread.h thread_native.h timeman.h \
+		nnue/nnz_helper.h position.h search.h syzygy/tbprobe.h rmob/rmob.h rmob/rmobprobe.h thread.h thread_native.h timeman.h \
 		tt.h tune.h types.h uci.h ucioption.h perft.h nnue/network.h engine.h score.h numa.h memory.h shm.h shm_unix.h \
 		zobrist.h
 
 OBJS = $(notdir $(SRCS:.cpp=.o))
 
-SOURCE_DIRS = syzygy nnue nnue/features
+SOURCE_DIRS = syzygy rmob nnue nnue/features
 
 ### ==========================================================================
 ### Section 2. High-level Configuration
@@ -891,6 +892,9 @@ ifeq ($(syzygy),no)
 	CXXFLAGS += -DNO_TABLEBASES
 endif
 
+### Reset mobility tablebases
+LDFLAGS += -llzma
+
 ### 3.8.1 Try to include git info for versioning
 GIT_SHA       := $(shell git rev-parse HEAD 2>/dev/null | cut -c 1-8 || true)
 GIT_DATE      := $(shell git show -s --date=format:%Y%m%d --format=%cd HEAD 2>/dev/null || true)
@@ -1183,7 +1187,7 @@ objclean:
 	@rm -f stockfish stockfish.exe \
 	  $(foreach ext,cmd cmd.tmp,$(addsuffix .$(ext),.stockfish .stockfish.exe .stockfish.js)) \
 	  $(foreach ext,cmd cmd.tmp,$(addprefix $(TEMP_DIR)/.,$(addsuffix .$(ext),$(OBJS) stockfish stockfish.exe stockfish.js))) \
-	  $(foreach dir,. syzygy nnue nnue/features,$(addprefix $(dir)/,*.o .*.o.cmd .*.o.cmd.tmp))
+	  $(foreach dir,. syzygy rmob nnue nnue/features,$(addprefix $(dir)/,*.o .*.o.cmd .*.o.cmd.tmp))
 
 # clean auxiliary profiling files
 profileclean:

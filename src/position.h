@@ -31,6 +31,7 @@
 #include "attacks.h"
 #include "bitboard.h"
 #include "misc.h"
+#include "rmob/rmob.h"
 #include "types.h"
 
 namespace Stockfish {
@@ -63,6 +64,8 @@ struct StateInfo {
     Bitboard           threats[PIECE_TYPE_NB];
     Piece              capturedPiece;
     int                repetition;
+    int                accrual;  // reset mobility, see Position::accrual()
+    bool               stalemate;
     std::array<u8, 32> piecePlacement;
 };
 
@@ -159,6 +162,10 @@ class Position {
     bool  upcoming_repetition(int ply) const;
     bool  has_repeated() const;
     int   rule50_count() const;
+    bool  has_rule50() const;
+    int   effective_rule50() const;
+    int   accrual() const;
+    bool  is_stalemate() const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
     int   rep_window() const;
@@ -181,6 +188,7 @@ class Position {
     Key  compute_material_key() const;
     void set_state() const;
     void set_extra_bitboards() const;
+    void set_accrual(int accrual) const;
     void compute_threats() const;
 
     // Other helpers
@@ -312,9 +320,16 @@ inline Bitboard Position::check_squares(PieceType pt) const { return st->checkSq
 
 inline Key Position::key() const { return adjust_key50(st->key); }
 
+// Also separates positions with different tracked accruals, as draws have different values. After a move
+// the accrual is seen from the other side, and what this side concedes is not known yet.
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {
-    return st->rule50 < 14 - AfterMove ? k : k ^ make_key((st->rule50 - (14 - AfterMove)) / 8) << 1;
+    if (st->accrual && Rmob::ActiveCardinality)
+        k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual)));
+
+    return st->rule50 < 14 - AfterMove || !has_rule50()
+           ? k
+           : k ^ make_key((st->rule50 - (14 - AfterMove)) / 8) << 1;
 }
 
 inline Key Position::pawn_key() const { return st->pawnKey ^ sideToMove; }
@@ -336,6 +351,21 @@ inline Value Position::non_pawn_material() const {
 inline int Position::game_ply() const { return gamePly; }
 
 inline int Position::rule50_count() const { return st->rule50; }
+
+// Positions covered by the reset mobility tablebases have no 50-move rule
+inline bool Position::has_rule50() const {
+    return count<ALL_PIECES>() > Rmob::ActiveCardinality;
+}
+
+inline int Position::effective_rule50() const { return has_rule50() ? st->rule50 : 0; }
+
+// Best reset mobility secured since the last capture or pawn move, including the mobility of the side to move
+// in this position, if it is G2.5 or better, or else 0. On the scale of Rmob scores, negative if it is conceded
+// by the side to move.
+inline int Position::accrual() const { return st->accrual; }
+
+// Exact, except after a null move where it is always false
+inline bool Position::is_stalemate() const { return st->stalemate; }
 
 inline bool Position::is_chess960() const { return chess960; }
 

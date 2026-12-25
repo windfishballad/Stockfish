@@ -31,6 +31,7 @@
 #include <memory>
 #include <ratio>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "bitboard.h"
@@ -179,8 +180,33 @@ std::pair<Value, Bound> tablebase_score(TB::WDLScore wdl, int ply, bool useRule5
     return {VALUE_DRAW + 2 * wdl, BOUND_EXACT};
 }
 
+bool can_probe_rmob(const Position& pos, Depth depth, const Rmob::Config& config) {
+    if (!config.cardinality)
+        return false;
+
+    const int pieces = pos.count<ALL_PIECES>();
+    return pieces <= config.cardinality
+        && (pieces < config.cardinality || depth >= config.probeDepth) && pos.rule50_count() == 0
+        && !pos.can_castle(ANY_CASTLING);
+}
+
+std::pair<Value, Bound> rmob_score(int score, const Position& pos, int ply) {
+    if (score == -Rmob::SCORE_MATE)
+        return {-VALUE_TB + ply, BOUND_UPPER};
+    if (score == Rmob::SCORE_MATE)
+        return {VALUE_TB - ply, BOUND_LOWER};
+
+    return {Rmob::to_value(score, pos), BOUND_EXACT};
+}
+
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
+
+// Repetitions and draws by the 50-move rule are worth the accrual of the position. Repeating a
+// position doesn't change it, so this is also the value of an upcoming repetition.
+Value value_draw(usize nodes, const Position& pos) {
+    return Rmob::draw_value(pos.accrual(), pos) + value_draw(nodes);
+}
 Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
@@ -343,11 +369,29 @@ void Search::Worker::start_searching() {
     if (rootMoves.empty())
     {
         main_manager()->updates.onUpdateNoMoves(
-          {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
+          {0, {rootPos.checkers() ? -VALUE_MATE : Rmob::stalemated_value(rootPos), rootPos}});
         // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
         while (!threads.stop && (main_manager()->ponder || limits.infinite))
         {}
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
+        return;
+    }
+
+    // The root moves are already ranked by the reset mobility tablebases, play the best one
+    if (rmobConfig.rootSolved)
+    {
+        rmobTbHits = rootMoves.size();
+        sync_cout << "info string " << rmobConfig.rootInfo << sync_endl;
+        main_manager()->output_pv(*this, threads, tt, 1);
+        main_manager()->bestPreviousScore        = rootMoves[0].score;
+        main_manager()->bestPreviousAverageScore = rootMoves[0].averageScore;
+
+        // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
+        while (!threads.stop && (main_manager()->ponder || limits.infinite))
+        {}
+        threads.stop = true;
+        main_manager()->updates.onBestmove(
+          UCIEngine::move(rootMoves[0].pv[0], rootPos.is_chess960()), "");
         return;
     }
 
@@ -852,10 +896,15 @@ Value Search::Worker::search(
     assert(0 < depth && depth < MAX_PLY);
     assert(!(PvNode && cutNode));
 
+    // With reset mobility a stalemate is better than any other draw for the side which delivers it
+    if (!rootNode && rmobConfig.cardinality && pos.is_stalemate())
+        return Rmob::stalemated_value(pos);
+
     // Check if we have an upcoming move that draws by repetition
-    if (!rootNode && alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
+    if (!rootNode && alpha < Rmob::draw_value(pos.accrual(), pos)
+        && pos.upcoming_repetition(ss->ply))
     {
-        alpha = value_draw(nodes);
+        alpha = value_draw(nodes, pos);
         if (alpha >= beta)
             return alpha;
     }
@@ -864,7 +913,7 @@ Value Search::Worker::search(
 
     Move  move, bestMove;
     Depth extension, newDepth;
-    Value bestValue, value, eval, maxValue, probCutBeta;
+    Value bestValue, value, eval, minValue, maxValue, probCutBeta;
     bool  improving, opponentWorsening;
 
     SearchedList capturesSearched;
@@ -891,7 +940,7 @@ Value Search::Worker::search(
         // Step 2. Check for aborted search or immediate draw
         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
             || ss->ply >= MAX_PLY)
-            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
+            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes, pos);
 
         // Step 3. Mate distance pruning. Even if we mate at the next move our score
         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
@@ -919,6 +968,7 @@ Value Search::Worker::search(
     ss->evalRecord             = VALUE_NONE;
 
     bestValue = -VALUE_INFINITE;
+    minValue  = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
     bestMove  = Move::none();
 
@@ -932,7 +982,7 @@ Value Search::Worker::search(
 
     ss->ttHit            = ttHit;
     ttData.move          = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
-    ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
+    ttData.value         = value_from_tt(ttData.value, ss->ply, pos.effective_rule50());
     ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
     const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
@@ -1014,7 +1064,7 @@ Value Search::Worker::search(
 
             // Partial workaround for the graph history interaction problem.
             // For high rule50 counts don't produce transposition table cutoffs.
-            if (pos.rule50_count() < 96)
+            if (pos.effective_rule50() < 96)
             {
                 if (depth >= 7 && ttData.move && pos.legal(ttData.move)
                     && !is_decisive(ttData.value))
@@ -1048,20 +1098,50 @@ Value Search::Worker::search(
     }
 
     // Step 7. Tablebases probe
-    if (!rootNode && !excludedMove && can_probe_tablebase(pos, depth, tbConfig))
+    if (!rootNode && !excludedMove)
     {
-        TB::ProbeState err;
-        TB::WDLScore   wdl = TB::probe_wdl(pos, &err);
+        Value tbValue   = VALUE_NONE;
+        Bound bound     = BOUND_NONE;
+        bool  drawRange = false;  // only know that the position is between two stalemates
+        int   rmobScore;
+        TB::WDLScore wdl = TB::WDLDraw;
 
-        // Force check of time on the next occasion
-        if (is_mainthread())
-            main_manager()->callsCnt = 0;
-
-        if (err != TB::ProbeState::FAIL)
+        if (can_probe_rmob(pos, depth, rmobConfig) && Rmob::probe(pos, rmobScore))
         {
-            ++tbHits;
+            std::tie(tbValue, bound) = rmob_score(rmobScore, pos, ss->ply);
+            ++rmobTbHits;
+        }
+        else if (can_probe_tablebase(pos, depth, tbConfig))
+        {
+            TB::ProbeState err;
+            wdl = TB::probe_wdl(pos, &err);
 
-            const auto [tbValue, bound] = tablebase_score(wdl, ss->ply, tbConfig.useRule50);
+            if (err != TB::ProbeState::FAIL)
+            {
+                std::tie(tbValue, bound) = tablebase_score(wdl, ss->ply, tbConfig.useRule50 && pos.has_rule50());
+                drawRange                = rmobConfig.cardinality && bound == BOUND_EXACT;
+                ++tbHits;
+            }
+        }
+
+        if (bound != BOUND_NONE)
+        {
+            // Force check of time on the next occasion
+            if (is_mainthread())
+                main_manager()->callsCnt = 0;
+
+            if (drawRange)
+            {
+                // Draws are not all equal with reset mobility, so keep searching to know which one it is.
+                // Only stop if both bounds are on the same side of the window. A win which is only prevented by the
+                // 50-move rule may still be one, as this rule stops at the cardinality of the reset mobility tables.
+                if (wdl != TB::WDLCursedWin)
+                    maxValue = Rmob::max_draw_value(pos);
+                if (wdl != TB::WDLBlessedLoss)
+                    minValue = -Rmob::max_draw_value(pos);
+                tbValue  = minValue >= beta ? minValue : maxValue;
+                bound    = minValue >= beta ? BOUND_LOWER : BOUND_UPPER;
+            }
 
             if (bound == BOUND_EXACT || (bound == BOUND_LOWER ? tbValue >= beta : tbValue <= alpha))
             {
@@ -1072,7 +1152,12 @@ Value Search::Worker::search(
                 return tbValue;
             }
 
-            if (PvNode)
+            if (drawRange)
+            {
+                alpha = std::max(alpha, minValue);
+                eval  = std::clamp(eval, minValue, maxValue);
+            }
+            else if (PvNode)
             {
                 if (bound == BOUND_LOWER)
                 {
@@ -1102,7 +1187,7 @@ Value Search::Worker::search(
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
     if (allNode && eval < alpha - 339 * depth && !seekMate)
-        return qsearch<NonPV>(pos, ss, alpha, beta);
+        return std::clamp(qsearch<NonPV>(pos, ss, alpha, beta), minValue, maxValue);
 
     // Step 9. Futility pruning: child node
     // The depth condition is important for mate finding. It should NOT be tuned.
@@ -1144,7 +1229,7 @@ Value Search::Worker::search(
             if (nmpMinPly || depth < 16)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return std::min(nullValue, maxValue);
             }
 
             // Recursive verification is not allowed
@@ -1161,7 +1246,7 @@ Value Search::Worker::search(
             if (v >= beta)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return std::min(nullValue, maxValue);
             }
         }
         // If the null move search only just failed low, a real move is likely
@@ -1217,7 +1302,7 @@ Value Search::Worker::search(
                                probCutDepth + 1, move, unadjustedStaticEval, tt.generation());
 
                 if (!is_decisive(value))
-                    return value - (probCutBeta - beta);
+                    return std::min(value - (probCutBeta - beta), maxValue);
             }
         }
     }
@@ -1228,7 +1313,7 @@ moves_loop:  // When in check, search starts here
     probCutBeta = beta + 404;
     if ((ttData.bound & BOUND_LOWER) && ttData.depth >= depth - 4 && ttData.value >= probCutBeta
         && !is_decisive(beta) && is_valid(ttData.value) && !is_decisive(ttData.value) && !seekMate)
-        return probCutBeta;
+        return std::min(probCutBeta, maxValue);
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
@@ -1315,7 +1400,7 @@ moves_loop:  // When in check, search starts here
                 // SEE based pruning for captures and checks.
                 // Avoid pruning sacrifices of our last piece for stalemate.
                 int margin = 173 * depth + captHist * 33 / 1024;
-                if ((alpha >= VALUE_DRAW || pos.non_pawn_material(us) != PieceValue[movedPiece])
+                if ((alpha >= Rmob::stalemated_value(pos) || pos.non_pawn_material(us) != PieceValue[movedPiece])
                     && !pos.see_ge(move, -margin))
                     continue;
             }
@@ -1646,6 +1731,9 @@ moves_loop:  // When in check, search starts here
     // All legal moves have been searched: if there are no legal moves, it
     // must be a mate or a stalemate (just a fail low score if we are in a
     // singular extension search).
+    // With reset mobility stalemates have already returned, except after a null move, where it is not a real one.
+    assert(moveCount || excludedMove || ss->inCheck || !rmobConfig.cardinality
+           || (ss - 1)->currentMove == Move::null());
     if (!moveCount)
         bestValue = excludedMove ? alpha : ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
 
@@ -1692,8 +1780,9 @@ moves_loop:  // When in check, search starts here
         *(ss - 1)->captureEntry << 847;
     }
 
-    if (PvNode)
-        bestValue = std::min(bestValue, maxValue);
+    // A position which is only known to be drawn has two bounds, at any node
+    if (PvNode || minValue != -VALUE_INFINITE || maxValue != VALUE_INFINITE)
+        bestValue = std::clamp(bestValue, minValue, maxValue);
 
     // If no good move is found and the previous position was ttPv, then the previous
     // opponent move is probably good and the new position is added to the search tree.
@@ -1740,10 +1829,17 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     assert(-VALUE_INFINITE <= alpha && alpha < beta && beta <= VALUE_INFINITE);
     assert(PvNode || (alpha == beta - 1));
 
-    // Check if we have an upcoming move that draws by repetition
-    if (alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
+    if (rmobConfig.cardinality && pos.is_stalemate())
     {
-        alpha = value_draw(nodes);
+        if (PvNode)
+            ss->pv->clear();
+        return Rmob::stalemated_value(pos);
+    }
+
+    // Check if we have an upcoming move that draws by repetition
+    if (alpha < Rmob::draw_value(pos.accrual(), pos) && pos.upcoming_repetition(ss->ply))
+    {
+        alpha = value_draw(nodes, pos);
         if (alpha >= beta)
             return alpha;
     }
@@ -1771,7 +1867,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     // Step 2. Check for an immediate draw or maximum ply reached
     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
-        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : VALUE_DRAW;
+        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos)
+                                                    : Rmob::draw_value(pos.accrual(), pos);
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
@@ -1782,7 +1879,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
     ss->ttHit    = ttHit;
-    ttData.value = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
+    ttData.value = value_from_tt(ttData.value, ss->ply, pos.effective_rule50());
 
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && ttData.depth >= DEPTH_QS && is_valid(ttData.value)
@@ -2304,7 +2401,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
 
         // If the best move only draws, so does the PV. Without DTZ we do not follow
         // it, and without the 50-move rule nothing would end it, so we stop here
-        if (legalMoves[0].tbScore == VALUE_DRAW && (!config.dtzRanked || !rule50))
+        if (legalMoves[0].tbScore == VALUE_DRAW && (!config.dtzRanked || !rule50 || !pos.has_rule50()))
         {
             v = VALUE_DRAW;
             break;
@@ -2365,7 +2462,18 @@ void SearchManager::output_pv(Search::Worker&           worker,
         if (v == -VALUE_INFINITE)
             v = VALUE_ZERO;
 
-        bool isTBScore = worker.tbConfig.rootInTB && !is_mate_or_mated(v);
+        // With reset mobility the score of a draw comes from the search, up to a stalemate
+        const bool isRmobDraw = worker.tbConfig.rootInTB && worker.rmobConfig.cardinality
+                             && !is_decisive(rootMoves[i].tbScore);
+        if (isRmobDraw && !is_mate_or_mated(v))
+        {
+            if (rootMoves[i].tbScore <= VALUE_DRAW)
+                v = std::min(v, Rmob::max_draw_value(pos));
+            if (rootMoves[i].tbScore >= VALUE_DRAW)
+                v = std::max(v, -Rmob::max_draw_value(pos));
+        }
+
+        bool isTBScore = worker.tbConfig.rootInTB && !is_mate_or_mated(v) && !isRmobDraw;
         v              = isTBScore ? rootMoves[i].tbScore : v;
 
         // Potentially correct and extend the PV, and in exceptional cases v.
@@ -2407,6 +2515,8 @@ void SearchManager::output_pv(Search::Worker&           worker,
         info.nodes     = nodes;
         info.nps       = nodes * 1000 / time;
         info.tbHits    = tbHits;
+        if (worker.rmobConfig.cardinality)
+            info.rmobTbHits = threads.rmob_tb_hits();
         info.pv        = pv;
         info.hashfull  = tt.hashfull();
 

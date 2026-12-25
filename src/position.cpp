@@ -35,6 +35,7 @@
 #include "history.h"
 #include "misc.h"
 #include "movegen.h"
+#include "rmob/rmob.h"
 #include "syzygy/tbprobe.h"
 #include "uci.h"
 #include "zobrist.h"
@@ -157,6 +158,13 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
         os << "\nTablebases WDL: " << std::setw(4) << wdl << " (" << s1 << ")"
            << "\nTablebases DTZ: " << std::setw(4) << dtz << " (" << s2 << ")";
     }
+
+    if (pos.accrual())
+        os << "\nReset mobility accrual: " << Rmob::to_string(pos.accrual());
+
+    int rmobScore;
+    if (Rmob::MaxCardinality >= popcount(pos.pieces()) && Rmob::probe(pos, rmobScore))
+        os << "\nReset mobility (without accrual): " << Rmob::to_string(rmobScore);
 
     return os;
 }
@@ -644,6 +652,50 @@ void Position::set_state() const {
     st->materialKey = compute_material_key();
 
     st->piecePlacement = pack_pieces(board);
+
+    set_accrual(0);
+}
+
+
+// Sets the tracked accrual, given the one before counting what the side to move concedes in this position.
+// It is enough to know if there are 1, 2 or more legal moves. Also detects stalemates.
+void Position::set_accrual(int accrual) const {
+
+    constexpr int ENOUGH = Rmob::TRACKED_MOBILITY + 1;
+
+    const Color us = sideToMove;
+
+    st->accrual   = accrual;
+    st->stalemate = false;
+
+    // Nearly always, a few pieces which are not pinned have enough moves
+    if (!checkers())
+    {
+        const Bitboard movable = pieces(us) & ~blockers_for_king(us);
+
+        int count =
+          popcount(pawn_single_push_bb(us, movable & pieces(PAWN)) & ~pieces());
+
+        for (Bitboard b = movable & ~pieces(PAWN, KING); b && count < ENOUGH;)
+        {
+            const Square s = pop_lsb(b);
+            count += popcount(attacks_bb(type_of(piece_on(s)), s, pieces()) & ~pieces(us));
+        }
+
+        if (count >= ENOUGH)
+            return;
+    }
+
+    const MoveList<ALL> moves(*this);
+    st->stalemate = !moves.size() && !checkers();
+
+    // As in the tablebases, en passant captures are not counted
+    int count = 0;
+    for (const auto& m : moves)
+        count += m.type_of() != EN_PASSANT;
+
+    if (count && count < ENOUGH)
+        st->accrual = Rmob::add_mobility(accrual, count, checkers());
 }
 
 Key Position::compute_material_key() const {
@@ -1118,6 +1170,8 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
     // Update king attacks used for fast check detection
     set_extra_bitboards();
 
+    set_accrual(st->rule50 ? -previousSt->accrual : 0);
+
     st->piecePlacement = pack_pieces(board);
 
     // Calculate the repetition info. It is the ply distance from the previous
@@ -1578,6 +1632,8 @@ void Position::do_null_move() {
     set_extra_bitboards();
 
     st->repetition = 0;
+    st->accrual    = -previousSt->accrual;  // passing concedes nothing
+    st->stalemate  = false;
 
     assert(pos_is_ok());
 }
@@ -1706,7 +1762,7 @@ bool Position::see_ge(Move m, int threshold) const {
 // or by repetition. It does not detect stalemates.
 bool Position::is_draw(int ply) const {
 
-    if (st->rule50 > 99 && (!checkers() || MoveList<ALL>(*this).size()))
+    if (st->rule50 > 99 && has_rule50() && (!checkers() || MoveList<ALL>(*this).size()))
         return true;
 
     return is_repetition(ply);

@@ -36,6 +36,15 @@ class Score;
 enum Square : u8;
 using Value = int;
 
+// Parameters of the win rate model, see uci.cpp
+struct WinRateParams {
+    double a;
+    double b;
+};
+
+int           material_count(const Position& pos);
+WinRateParams win_rate_params(int materialCount);
+
 constexpr auto StartFEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 class UCIEngine {

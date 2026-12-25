@@ -26,6 +26,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "numa.h"
 #include "position.h"
 #include "score.h"
+#include "rmob/rmob.h"
 #include "syzygy/tbprobe.h"
 #include "timeman.h"
 #include "types.h"
@@ -233,6 +235,8 @@ struct InfoFull: InfoShort {
     usize            nodes;
     usize            nps;
     usize            tbHits;
+    // Only if there are reset mobility tablebases
+    std::optional<usize> rmobTbHits;
     std::string_view pv;
     int              hashfull;
 };
@@ -381,7 +385,7 @@ class Worker {
     LimitsType limits;
 
     usize              pvIdx, pvLast;
-    RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
+    RelaxedAtomic<u64> nodes, tbHits, rmobTbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
 
     Position  rootPos;
@@ -398,6 +402,7 @@ class Worker {
     std::unique_ptr<SearchManager> manager;
 
     Tablebases::Config tbConfig;
+    Rmob::Config       rmobConfig;
 
     const OptionsMap&                                        options;
     ThreadPool&                                              threads;

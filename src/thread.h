@@ -131,7 +131,7 @@ class ThreadPool {
     ThreadPool& operator=(const ThreadPool&) = delete;
     ThreadPool& operator=(ThreadPool&&)      = delete;
 
-    void  start_thinking(const OptionsMap&, Position&, Search::LimitsType);
+    void  start_thinking(const OptionsMap&, Position&, Search::LimitsType, int rmobAccrual);
     void  run_on_thread(usize threadId, std::function<void()> f);
     void  wait_on_thread(usize threadId);
     usize num_threads() const;
@@ -144,6 +144,7 @@ class ThreadPool {
     Thread*                main_thread() const { return threads.front().get(); }
     u64                    nodes_searched() const;
     u64                    tb_hits() const;
+    u64                    rmob_tb_hits() const;
     Thread*                get_best_thread() const;
     void                   start_searching();
     void                   wait_for_search_finished() const;

@@ -38,6 +38,7 @@
 #include "position.h"
 #include "search.h"
 #include "shm.h"
+#include "rmob/rmob.h"
 #include "syzygy/tbprobe.h"
 #include "types.h"
 #include "uci.h"
@@ -133,6 +134,16 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     options.add("SyzygyProbeLimit", Option(7, 0, 7));
 
     options.add(  //
+      "RmobPath", Option("", [](const Option& o) {
+          Rmob::init(o);
+          return std::nullopt;
+      }));
+
+    options.add("RmobProbeDepth", Option(1, 1, 100));
+
+    options.add("RmobProbeLimit", Option(6, 0, 6));
+
+    options.add(  //
       "EvalFile", Option(EvalFileDefaultName, [this](const Option& o) {
           load_network(path_from_utf8(std::string(o)));
           return std::nullopt;
@@ -154,7 +165,7 @@ void Engine::go(Search::LimitsType& limits) {
     assert(limits.perft == 0);
     verify_network();
 
-    threads.start_thinking(options, pos, limits);
+    threads.start_thinking(options, pos, limits, rmobAccrual);
 }
 void Engine::stop() { threads.stop = true; }
 
@@ -203,6 +214,8 @@ std::optional<PositionSetError> Engine::set_position(const std::string&         
     if (err.has_value())
         return err;
 
+    rmobAccrual = 0;
+
     for (const auto& move : moves)
     {
         auto m = UCIEngine::to_move(pos, move);
@@ -210,7 +223,7 @@ std::optional<PositionSetError> Engine::set_position(const std::string&         
         if (m == Move::none())
             return PositionSetError("Illegal move: " + move);
 
-        pos.do_move(m);
+        rmobAccrual = Rmob::do_move(pos, m, rmobAccrual);
     }
 
     return std::nullopt;

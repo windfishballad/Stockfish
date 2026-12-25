@@ -126,6 +126,7 @@ class Engine {
     NumaReplicationContext numaContext;
 
     Position pos;
+    int      rmobAccrual = 0;  // reset mobility accrual in pos, see rmob.h
 
     OptionsMap                                        options;
     ThreadPool                                        threads;

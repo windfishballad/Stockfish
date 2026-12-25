@@ -36,6 +36,7 @@
 #include "movegen.h"
 #include "position.h"
 #include "search.h"
+#include "rmob/rmob.h"
 #include "syzygy/tbprobe.h"
 #include "types.h"
 #include "uci.h"
@@ -149,6 +150,7 @@ Search::SearchManager* ThreadPool::main_manager() { return main_thread()->worker
 
 u64 ThreadPool::nodes_searched() const { return accumulate(&Search::Worker::nodes); }
 u64 ThreadPool::tb_hits() const { return accumulate(&Search::Worker::tbHits); }
+u64 ThreadPool::rmob_tb_hits() const { return accumulate(&Search::Worker::rmobTbHits); }
 
 static usize next_power_of_two(u64 count) { return count > 1 ? 2ULL << msb(count - 1) : 1; }
 
@@ -284,7 +286,8 @@ usize ThreadPool::num_threads() const { return threads.size(); }
 // Main thread will wake up other threads and start the search.
 void ThreadPool::start_thinking(const OptionsMap&  options,
                                 Position&          pos,
-                                Search::LimitsType limits) {
+                                Search::LimitsType limits,
+                                int                rmobAccrual) {
 
     main_thread()->wait_for_search_finished();
 
@@ -308,19 +311,46 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         for (const auto& m : MoveList<ALL>(pos))
             rootMoves.emplace_back(m);
 
-    Tablebases::Config tbConfig = Tablebases::rank_root_moves(options, pos, rootMoves);
+    // If the reset mobility tablebases cover the position, the best move is played without searching
+    Rmob::Config rmobConfig = Rmob::config(options);
+
+    rmobConfig.rootSolved = pos.count<ALL_PIECES>() <= rmobConfig.cardinality
+                         && !pos.can_castle(ANY_CASTLING)
+                         && Rmob::rank_root_moves(pos, rootMoves, rmobAccrual, rmobConfig.rootInfo);
+
+    Tablebases::Config tbConfig;
+
+    if (!rmobConfig.rootSolved)
+    {
+        tbConfig = Tablebases::rank_root_moves(options, pos, rootMoves);
+
+        // With reset mobility, draws are not all equal: the moves which draw are searched together, and
+        // probes during the search remain useful
+        if (rmobConfig.cardinality && tbConfig.rootInTB)
+        {
+            for (auto& rm : rootMoves)
+                if (!is_decisive(rm.tbScore))
+                    rm.tbRank = 0;
+
+            if (!is_decisive(rootMoves[0].tbScore))
+                tbConfig.cardinality =
+                  std::min(int(options["SyzygyProbeLimit"]), Tablebases::MaxCardinality);
+        }
+    }
 
     for (auto&& th : threads)
     {
         th->run_custom_job([&]() {
             th->worker->limits = limits;
             th->worker->nodes = th->worker->tbHits = th->worker->bestMoveChanges = 0;
+            th->worker->rmobTbHits                                               = 0;
             th->worker->nmpMinPly                                                = 0;
             th->worker->rootDepth                                                = 0;
             th->worker->rootMoves                                                = rootMoves;
             th->worker->rootPos.set(pos.fen(), pos.is_chess960());
             th->worker->rootPos.copy_state_infos(pos);
-            th->worker->tbConfig = tbConfig;
+            th->worker->tbConfig   = tbConfig;
+            th->worker->rmobConfig = rmobConfig;
         });
     }
 

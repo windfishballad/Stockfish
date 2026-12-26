@@ -57,6 +57,7 @@ struct Settings {
     int         winScore    = 3000;  // evaluation of a won game, if it lasts for WIN_PLIES
     int         maxPlies    = 1000;
     u64         seed        = 1;
+    u64         first       = 0;  // if not 0, plays the openings of the book once each, from this one (1 for the first)
     std::string file        = "games.txt";
     int         frc         = 0;  // percentage of the games which start from a Chess960 position
     int         dfrc        = 0;  // same, with a different one for each side
@@ -167,6 +168,8 @@ bool read_settings(std::istream& is, const std::string& command, bool isMatch, S
             is >> s.games;
         else if (!isMatch && token == "file")
             is >> s.file;
+        else if (!isMatch && token == "first")
+            is >> s.first;
         else if (isMatch && token == "pairs")
             is >> s.pairs;
         else if (isMatch && token == "a")
@@ -312,6 +315,9 @@ Search::RootMove Engine::search_rmob_game(Position& position, int accrual, u64 n
 }
 
 // datagen [book FILE] [frc %] [dfrc %] [games N] [nodes N] [random PLIES] [maxstart V] [winscore V] [maxplies N] [seed N] [file NAME]
+//
+// With first N, plays the openings N, N + 1... of the book instead of random ones, without random moves. The same opening
+// always gives the same game, so this is the way to use a book without playing some of the games several times.
 void Engine::datagen(std::istream& is) {
 
     Settings s;
@@ -347,9 +353,17 @@ void Engine::datagen(std::istream& is) {
     PRNG rng    = make_rng(s.seed);
     u64  played = 0, positions = 0;
 
-    while (played < s.games)
+    for (u64 i = 0; played < s.games; ++i)
     {
-        if (!random_opening(pos, rng, s, openings))
+        if (s.first)
+        {
+            if (i >= s.games || s.first - 1 + i >= openings.size())
+                break;
+            pos.set(openings[s.first - 1 + i], false);
+            if (!MoveList<ALL>(pos).size())
+                continue;
+        }
+        else if (!random_opening(pos, rng, s, openings))
             continue;
 
         clear_for_new_game();

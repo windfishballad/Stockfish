@@ -99,6 +99,7 @@ datagen games 1000 nodes 5000 seed 1 file games1.txt
 | `book` | | File of openings, FEN or EPD. The starting position without it |
 | `random` | 8 | Random moves after the opening, or one more |
 | `frc`, `dfrc` | 0 | Percentages of the games from a random Chess960 position, the same or a different one for each side |
+| `first` | | Plays the openings of the book once each and in order, from this one (1 is the first), without random moves |
 | `maxstart` | 300 | Largest evaluation at the start, in internal units |
 | `winscore` | 3000 | Evaluation of a won game, if it lasts for 6 plies |
 
@@ -123,6 +124,20 @@ tools/rmob_tune.py match --tables /tables/rMob --pairs 200000 --a 110 90 95 10 -
 * `match` checks the values found, with other games.
 
 To use new values, change the defaults of `ValueParams`, and give them to `rmob_binpack` with `-v`.
+
+### Which score to expect for an advantage
+
+`tools/rmob_model.py` is the equivalent of the win rate model for reset mobility. For each score, it gives the probability
+to get at least this score, according to the evaluation of the opening, and also of any position and its material:
+
+```
+tools/rmob_model.py openings balanced.epd unbalanced.epd --count 200000 -o openings.epd
+tools/rmob_model.py play openings.epd --tables /tables/rMob -o games
+tools/rmob_model.py fit openings.epd games --json model.json
+```
+
+The openings need a wide range of evaluations, so a balanced book is not enough. The model depends on the strength of the
+games (`--nodes`).
 
 ## Files
 

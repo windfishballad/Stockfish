@@ -82,73 +82,86 @@ def table(params, material):
 PIECES = {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9, "k": 0}
 
 
+def positions(fen, record):
+    """Follows the moves of a game of datagen. For each position: evaluation for the side to move, what it concedes, True
+    if White is to move, material count, True if it is the first one or comes right after a reset"""
+    board = {}
+    fen = fen.split()
+    for y, row in enumerate(fen[0].split("/")):
+        x = 0
+        for c in row:
+            if c.isdigit():
+                x += int(c)
+            else:
+                board["abcdefgh"[x] + str(8 - y)] = c
+                x += 1
+    white = fen[1] == "w"
+    material = sum(PIECES[p.lower()] for p in board.values())
+    reset = True
+
+    for token in record.split():
+        move, score, conceded = token.split(":")
+        yield int(score), int(conceded), white, material, reset
+
+        reset = False
+        start, end = move[:2], move[2:4]
+        piece, target = board.pop(start), board.get(end)
+        if piece in "Kk" and (target == ("R" if white else "r") or abs(ord(start[0]) - ord(end[0])) == 2):
+            king_side = end[0] > start[0]
+            rook = end if target else ("h" if king_side else "a") + start[1]
+            board.pop(rook)
+            board[("g" if king_side else "c") + start[1]] = piece
+            board[("f" if king_side else "d") + start[1]] = "R" if white else "r"
+        else:
+            if piece in "Pp" and start[0] != end[0] and not target:  # en passant
+                target = board.pop(end[0] + start[1])
+            if target:
+                material -= PIECES[target.lower()]
+            if len(move) > 4:
+                material += PIECES[move[4]] - 1
+                piece = move[4].upper() if white else move[4]
+            board[end] = piece
+            reset = bool(target) or piece in "Pp" or len(move) > 4
+        white = not white
+
+
+def read_lines(name):
+    """The games of a file: FEN, result, end and moves"""
+    with open(name) as file:
+        for line in file:
+            fields = line.rstrip("\n").split("|")
+            if len(fields) == 5 and fields[4] and line.endswith("\n"):  # otherwise the program was stopped
+                yield fields[0], int(fields[1]), fields[2], fields[3]
+
+
+def to_points(result):
+    return 0.5 + (0 if not result else math.copysign(2.0 ** (abs(result) - 128), result))
+
+
 def read_games(job):
     """For each group of games, {(material, bin): [positions, sum of points, sum of evaluations]}"""
     name, groups, params = job
     exact = set(table(params, MIN_MATERIAL)[1:])
     bins = [{} for _ in range(groups)]
     games = 0
-    with open(name) as file:
-        for line in file:
-            fields = line.rstrip("\n").split("|")
-            if len(fields) != 5 or not fields[4] or not line.endswith("\n"):
-                continue  # the program was stopped
-            fen, result, _, record, _ = fields
-            result = int(result)
-            points = 0.5 + (0 if not result else math.copysign(2.0 ** (abs(result) - 128), result))  # for White
-            group = bins[games % groups]
-            games += 1
-
-            board = {}
-            fen = fen.split()
-            for y, row in enumerate(fen[0].split("/")):
-                x = 0
-                for c in row:
-                    if c.isdigit():
-                        x += int(c)
-                    else:
-                        board["abcdefgh"[x] + str(8 - y)] = c
-                        x += 1
-            white = fen[1] == "w"
-            material = sum(PIECES[p.lower()] for p in board.values())
-            known = False
-
-            for token in record.split():
-                move, score, conceded = token.split(":")
-                score = int(score)
-                # The search knows the accrual, but the evaluation which has to be compared with G doesn't.
-                # And it returns the values of G themselves when it reaches the tablebases: this would only tell that
-                # they are the current ones.
-                known = known or int(conceded) <= TRACKED
-                if not known and abs(score) < MAX_EVAL and abs(score) not in exact:
-                    mine = points if white else 1 - points
-                    if score < 0:
-                        score, mine = -score, 1 - mine
-                    entry = group.setdefault((min(max(material, MIN_MATERIAL), MAX_MATERIAL), score // BIN), [0, 0.0, 0])
-                    entry[0] += 1
-                    entry[1] += mine
-                    entry[2] += score
-
-                start, end = move[:2], move[2:4]
-                piece, target = board.pop(start), board.get(end)
-                if piece in "Kk" and (target == ("R" if white else "r") or abs(ord(start[0]) - ord(end[0])) == 2):
-                    king_side = end[0] > start[0]
-                    rook = end if target else ("h" if king_side else "a") + start[1]
-                    board.pop(rook)
-                    board[("g" if king_side else "c") + start[1]] = piece
-                    board[("f" if king_side else "d") + start[1]] = "R" if white else "r"
-                else:
-                    if piece in "Pp" and start[0] != end[0] and not target:  # en passant
-                        target = board.pop(end[0] + start[1])
-                    if target:
-                        material -= PIECES[target.lower()]
-                    if len(move) > 4:
-                        material += PIECES[move[4]] - 1
-                        piece = move[4].upper() if white else move[4]
-                    board[end] = piece
-                    if target or piece in "Pp" or len(move) > 4:
-                        known = False
-                white = not white
+    for fen, result, _, record in read_lines(name):
+        points = to_points(result)  # for White
+        group = bins[games % groups]
+        games += 1
+        known = False
+        for score, conceded, white, material, reset in positions(fen, record):
+            # The search knows the accrual, but the evaluation which has to be compared with G doesn't.
+            # And it returns the values of G themselves when it reaches the tablebases: this would only tell that
+            # they are the current ones.
+            known = (known and not reset) or conceded <= TRACKED
+            if not known and abs(score) < MAX_EVAL and abs(score) not in exact:
+                mine = points if white else 1 - points
+                if score < 0:
+                    score, mine = -score, 1 - mine
+                entry = group.setdefault((min(max(material, MIN_MATERIAL), MAX_MATERIAL), score // BIN), [0, 0.0, 0])
+                entry[0] += 1
+                entry[1] += mine
+                entry[2] += score
     return games, bins
 
 

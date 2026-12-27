@@ -1157,9 +1157,9 @@ Value Search::Worker::search(
                 // Only stop if both bounds are on the same side of the window. A win which is only prevented by the
                 // 50-move rule may still be one, as this rule stops at the cardinality of the reset mobility tables.
                 if (wdl != TB::WDLCursedWin)
-                    maxValue = Rmob::max_draw_value(pos);
+                    maxValue = Rmob::max_draw_value();
                 if (wdl != TB::WDLBlessedLoss)
-                    minValue = -Rmob::max_draw_value(pos);
+                    minValue = -Rmob::max_draw_value();
                 tbValue  = minValue >= beta ? minValue : maxValue;
                 bound    = minValue >= beta ? BOUND_LOWER : BOUND_UPPER;
             }
@@ -2489,9 +2489,9 @@ void SearchManager::output_pv(Search::Worker&           worker,
         if (isRmobDraw && !is_mate_or_mated(v))
         {
             if (rootMoves[i].tbScore <= VALUE_DRAW)
-                v = std::min(v, Rmob::max_draw_value(pos));
+                v = std::min(v, Rmob::max_draw_value());
             if (rootMoves[i].tbScore >= VALUE_DRAW)
-                v = std::max(v, -Rmob::max_draw_value(pos));
+                v = std::max(v, -Rmob::max_draw_value());
         }
 
         bool isTBScore = worker.tbConfig.rootInTB && !is_mate_or_mated(v) && !isRmobDraw;

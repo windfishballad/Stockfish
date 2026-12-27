@@ -81,8 +81,17 @@ ValueTable make_value_table(const ValueParams& params) {
 
 namespace {
 
-const ValueTable  DefaultValues = make_value_table({});
-const ValueTable* Values        = &DefaultValues;
+Value max_stalemate(const ValueTable& table) {
+
+    int best = 0;
+    for (const auto& values : table)
+        best = std::max(best, int(values[SCORE_STALEMATE]));
+    return best;
+}
+
+const ValueTable  DefaultValues     = make_value_table({});
+const ValueTable* Values            = &DefaultValues;
+Value             MaxStalemateValue = max_stalemate(DefaultValues);
 
 RmobPosition to_rmob(const Position& pos) {
 
@@ -264,7 +273,12 @@ int komi_result(int score, const Position& pos) {
     return gives ? result : -result;
 }
 
-void set_values(const ValueTable* table) { Values = table ? table : &DefaultValues; }
+void set_values(const ValueTable* table) {
+    Values            = table ? table : &DefaultValues;
+    MaxStalemateValue = max_stalemate(*Values);
+}
+
+Value max_stalemate_value() { return MaxStalemateValue; }
 
 Value to_value(int score, const Position& pos) {
 

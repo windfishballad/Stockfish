@@ -151,10 +151,12 @@ inline Value draw_value(int trackedAccrual, const Position& pos, int ply) {
     return trackedAccrual ? to_value(trackedAccrual, pos) : VALUE_DRAW;
 }
 
-// A drawn position can't be worth more than a stalemate. With a komi it can be won or lost.
-inline Value max_draw_value(const Position& pos) {
-    return Komi ? VALUE_MATE : to_value(SCORE_STALEMATE, pos);
-}
+// Value of a stalemate with the material for which it is worth the most
+Value max_stalemate_value();
+
+// A drawn position can't be worth more than a stalemate, which can come after captures or promotions, so whatever the
+// material. With a komi it can be won or lost.
+inline Value max_draw_value() { return Komi ? VALUE_MATE : max_stalemate_value(); }
 
 // Value of a stalemate for the side which has no legal move. With a komi it is worth a mate.
 inline Value stalemated_value(const Position& pos, int ply) {

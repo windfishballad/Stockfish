@@ -546,7 +546,7 @@ template<typename Pred>
 Move MovePicker::select(Pred filter) {
 
     for (; cur < endCur; ++cur)
-        if (*cur != ttMove && filter())
+        if (*cur != ttMove && !is_early(*cur) && filter())
             return *cur++;
 
     return Move::none();
@@ -567,6 +567,8 @@ dispatch:
         return ttMove;
 
     case INIT_FIRST_STAGE :
+        if (earlyDone < earlyCount)
+            return earlyMoves[earlyDone++];
         cur = endBadMoves = moves;
 
         if (first_stage == EVASION)

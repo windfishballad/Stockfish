@@ -171,7 +171,7 @@ Config config(const OptionsMap& options, int komi) {
     ActiveCardinality  = config.cardinality;
 
     Komi            = config.cardinality ? komi : 0;
-    KomiKey         = Komi ? make_key(2000 + Komi) : 0;
+    KomiKey         = Komi ? make_key(2000 + Komi) << 1 : 0;
     TrackedMobility = Komi ? std::abs(Komi) / 4 : DEFAULT_TRACKED_MOBILITY;
 
     return config;

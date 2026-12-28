@@ -53,6 +53,14 @@ class MovePicker {
     MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
     Move next_move();
     void skip_quiet_moves();
+    // Moves to try right after the first one. They must be legal, and not the first one
+    void add_early_move(Move m) { earlyMoves[earlyCount++] = m; }
+    bool is_early(Move m) const {
+        for (int i = 0; i < earlyCount; ++i)
+            if (earlyMoves[i] == m)
+                return true;
+        return false;
+    }
 
    private:
     template<typename Pred>
@@ -67,6 +75,8 @@ class MovePicker {
     const PieceToHistory**       continuationHistory;
     const SharedHistories*       sharedHistory;
     Move                         ttMove;
+    Move                         earlyMoves[4];
+    int                          earlyCount = 0;
     ExtMove *                    cur, *endCur, *endBadCaptures, *endBadMoves;
     Stages                       stage;
     Stages                       first_stage;
@@ -74,6 +84,7 @@ class MovePicker {
     Depth                        depth;
     int                          ply;
     bool                         skipQuiets = false;
+    int                          earlyDone = 0;
     ExtMove                      moves[MAX_MOVES];
 };
 

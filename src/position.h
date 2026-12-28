@@ -117,6 +117,7 @@ class Position {
     Bitboard checkers() const;
     Bitboard blockers_for_king(Color c) const;
     Bitboard check_squares(PieceType pt) const;
+    void     ensure_check_info() const;
     Bitboard pinners(Color c) const;
 
     // Attacks to/from a given square
@@ -148,6 +149,7 @@ class Position {
     // Accessing hash keys
     Key key() const;
     Key prefetch_key(Move m) const;
+    Key key_after(Move m);
     Key material_key() const;
     Key pawn_key() const;
     Key minor_piece_key() const;
@@ -188,9 +190,11 @@ class Position {
     void set_castling_right(Color c, Square rfrom);
     Key  compute_material_key() const;
     void set_state() const;
-    void set_extra_bitboards() const;
+    void clear_extra_bitboards() const;
+    void compute_check_info() const;
     void set_accrual(int accrual) const;
     void compute_threats() const;
+    bool gives_special_check(Move m) const;
 
     // Other helpers
     template<bool PutPiece, bool ComputeRay = true, class NoRaysContaining = std::nullptr_t>
@@ -313,20 +317,44 @@ inline Bitboard Position::threats_by(PieceType pt) const {
 
 inline Bitboard Position::checkers() const { return st->checkersBB; }
 
-inline Bitboard Position::blockers_for_king(Color c) const { return st->blockersForKing[c]; }
+// Blockers, pinners and check squares are computed on demand like the threats, since most nodes
+// return before they look at a move. generate() and legal() see to it, so they are there for every
+// move that has been generated or tested. A knight on the king's square always attacks something:
+// an empty set of squares means that they have not been computed yet.
+inline void Position::ensure_check_info() const {
+    if (!st->checkSquares[KNIGHT])
+        compute_check_info();
+}
 
-inline Bitboard Position::pinners(Color c) const { return st->pinners[c]; }
+inline void Position::clear_extra_bitboards() const {
+    st->checkSquares[KNIGHT] = 0;
+    st->threats[ALL_PIECES]  = 0;
+}
 
-inline Bitboard Position::check_squares(PieceType pt) const { return st->checkSquares[pt]; }
+inline Bitboard Position::blockers_for_king(Color c) const {
+    assert(st->checkSquares[KNIGHT]);
+    return st->blockersForKing[c];
+}
+
+inline Bitboard Position::pinners(Color c) const {
+    assert(st->checkSquares[KNIGHT]);
+    return st->pinners[c];
+}
+
+inline Bitboard Position::check_squares(PieceType pt) const {
+    assert(st->checkSquares[KNIGHT]);
+    return st->checkSquares[pt];
+}
 
 inline Key Position::key() const { return adjust_key50(st->key); }
 
 // Also separates positions with different tracked accruals, as draws have different values. After a move
-// the accrual is seen from the other side, and what this side concedes is not known yet.
+// the accrual is seen from the other side, and what this side concedes is not known yet. The lowest bit remains
+// the side to move. lc0 computes the same key in the lazy duo, see its src/search/duo.cc.
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {
     if (st->accrual && Rmob::ActiveCardinality)
-        k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual)));
+        k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual))) << 1;
 
     k ^= Rmob::KomiKey;
 
@@ -408,6 +436,17 @@ inline bool Position::capture_stage(Move m) const {
 }
 
 inline Piece Position::captured_piece() const { return st->capturedPiece; }
+
+// Tests whether a legal move gives a check
+inline bool Position::gives_check(Move m) const {
+    assert(m.is_ok());
+    assert(color_of(moved_piece(m)) == sideToMove);
+
+    if (m.type_of() == NORMAL && !(blockers_for_king(~sideToMove) & m.from_sq()))
+        return check_squares(type_of(moved_piece(m))) & m.to_sq();
+
+    return gives_special_check(m);
+}
 
 inline void Position::put_piece(Piece pc, Square s, DirtyThreats* const dts) {
     board[s] = pc;

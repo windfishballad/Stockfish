@@ -358,9 +358,47 @@ void Search::Worker::ensure_network_replicated() {
     (void) network[numaAccessToken];
 }
 
+duo::Lc0Table duoTable;
+
+namespace {
+
+void output_duo_stats(ThreadPool& threads) {
+    static constexpr const char* Names[] = {"d1-3", "d4-6", "d7-10", "d11+"};
+    std::stringstream            ss;
+    ss << "info string duo sf";
+    for (int i = 0; i < 4; ++i)
+    {
+        DuoStats::Group sum{};
+        for (auto&& th : threads)
+        {
+            const auto& g = th->worker->duoStats.groups[i];
+            sum.probes += g.probes;
+            sum.hits += g.hits;
+            sum.visits100 += g.visits100;
+            sum.withMoves += g.withMoves;
+            sum.sameMove += g.sameMove;
+            sum.used += g.used;
+        }
+        ss << " | " << Names[i] << " probes " << sum.probes << " hits " << sum.hits << " n100 "
+           << sum.visits100 << " moves " << sum.withMoves << " same " << sum.sameMove << " used "
+           << sum.used;
+    }
+    sync_cout << ss.str() << sync_endl;
+}
+
+}  // namespace
+
 void Search::Worker::start_searching() {
 
     accumulatorStack.reset();
+    duoStats    = {};
+    duoMoves      = int(options["DuoMoves"]);
+    duoVisits     = int(options["DuoVisits"]) / 100.0f;
+    duoSlope      = int(options["DuoSlope"]) / 100.0f;
+    duoOrder      = int(options["DuoOrder"]);
+    duoReduction  = int(options["DuoReduction"]);
+    duoReduction2 = int(options["DuoReduction2"]);
+    duoMinDepth = duoTable.ok() ? int(options["DuoMinDepth"]) : DuoOff;
 
     // Non-main threads go directly to iterative_deepening()
     if (!is_mainthread())
@@ -391,7 +429,6 @@ void Search::Worker::start_searching() {
         rmobTbHits = rootMoves.size();
         sync_cout << "info string " << rmobConfig.rootInfo << sync_endl;
         main_manager()->output_pv(*this, threads, tt, 1);
-        main_manager()->bestPreviousScore        = rootMoves[0].score;
         main_manager()->bestPreviousAverageScore = rootMoves[0].averageScore;
 
         // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
@@ -422,6 +459,9 @@ void Search::Worker::start_searching() {
     // Wait until all threads have finished
     threads.wait_for_search_finished();
 
+    if (duoTable.ok())
+        output_duo_stats(threads);
+
     // When playing in 'nodes as time' mode, subtract the searched nodes from
     // the available ones before exiting.
     if (limits.npmsec)
@@ -435,7 +475,7 @@ void Search::Worker::start_searching() {
     if (!limits.depth && !skill.enabled())
         bestThread = threads.get_best_thread()->worker.get();
 
-    main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
+    main_manager()->iterValue.fill(bestThread->rootMoves[0].score);
     main_manager()->bestPreviousAverageScore = bestThread->rootMoves[0].averageScore;
 
     if (bestThread->rootMoves[0].pv.size() == 1
@@ -489,14 +529,6 @@ bool Search::Worker::iterative_deepening() {
         (ss + i)->ply = i;
 
     ss->pv = &pv;
-
-    if (mainThread)
-    {
-        if (mainThread->bestPreviousScore == VALUE_INFINITE)
-            mainThread->iterValue.fill(VALUE_ZERO);
-        else
-            mainThread->iterValue.fill(mainThread->bestPreviousScore);
-    }
 
     usize multiPV = usize(options["MultiPV"]);
     Skill skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0);
@@ -709,6 +741,11 @@ bool Search::Worker::iterative_deepening() {
                 threads.increaseDepth = mainThread->ponder || elapsedTime <= totalTime * 0.50;
         }
 
+        // Check movetime here as well: extending a tablebase PV takes time but no nodes,
+        // so check_time() may notice the limit several iterations late.
+        if (limits.movetime && !mainThread->ponder && elapsed() >= limits.movetime)
+            threads.stop = true;
+
         mainThread->iterValue[iterIdx] = rootMoves[0].score;
         iterIdx                        = (iterIdx + 1) & 3;
     }
@@ -819,7 +856,10 @@ void Search::Worker::do_move(
     // prefetch_key() does not model castling, en passant or promotion exactly.
     // The correction-history prefetches also approximate castling and promotion.
     // For these rare moves the prefetches land on unused lines.
-    prefetch(tt.get_cluster(pos.prefetch_key(move)));
+    const Key nextKey = pos.prefetch_key(move);
+    prefetch(tt.get_cluster(nextKey));
+    if (duoMinDepth != DuoOff)
+        duoTable.PrefetchFilter(nextKey);
 
     const Piece  pc = pos.moved_piece(move);
     const Square to = move.to_sq();
@@ -983,7 +1023,11 @@ Value Search::Worker::search(
     const auto correctionValue = correction_value(*this, pos, ss);
 
     // Step 4. Transposition table lookup
-    const Key posKey               = pos.key();
+    const Key posKey = pos.key();
+    // The few very deep nodes don't rely on the filter, which sometimes starts again
+    const bool askDuo = depth >= duoMinDepth && (depth >= 20 || duoTable.MayHave(posKey));
+    if (askDuo)
+        duoTable.Prefetch(posKey);
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
@@ -993,6 +1037,47 @@ Value Search::Worker::search(
     ttData.value         = value_from_tt(ttData.value, ss->ply, pos.effective_rule50());
     ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
     const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
+
+    // What lc0 knows about the position
+    Move duoMove      = Move::none();
+    int  duoReduce    = 0;
+    Move duoNext[duo::kMoves];
+    int  duoNextCount = 0;
+    if (askDuo && !excludedMove)
+    {
+        auto&        g = duoStats.groups[depth < 4 ? 0 : depth < 7 ? 1 : depth < 11 ? 2 : 3];
+        duo::Lc0Data lc0;
+        ++g.probes;
+        if (duoTable.Probe(posKey, &lc0))
+        {
+            ++g.hits;
+            g.visits100 += lc0.visits >= 100;
+            g.withMoves += ttData.move && lc0.moves[0];
+            g.sameMove += ttData.move && ttData.move.raw() == lc0.moves[0];
+            // The deeper this search, the more visits the move needs. In doublings
+            const float margin =
+              duoMoves && lc0.moves[0]
+                ? std::log2(std::max(lc0.visits, 1.0f)) - duoVisits - duoSlope * (depth - 12)
+                : -1.0f;
+            if (margin >= 0)
+            {
+                const Move m = Move(lc0.moves[0]);
+                if (m != ttData.move && pos.legal(m))
+                {
+                    duoMove   = m;
+                    duoReduce = duoReduction + int(duoReduction2 * margin);
+                    ++g.used;
+                }
+                // The next ones only come early
+                for (int i = 1; i < duoOrder && lc0.moves[i]; ++i)
+                {
+                    const Move next = Move(lc0.moves[i]);
+                    if (next != ttData.move && pos.legal(next))
+                        duoNext[duoNextCount++] = next;
+                }
+            }
+        }
+    }
 
     // Step 5. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
@@ -1077,10 +1162,8 @@ Value Search::Worker::search(
                 if (depth >= 7 && ttData.move && pos.legal(ttData.move)
                     && !is_decisive(ttData.value))
                 {
-                    pos.do_move(ttData.move);
-                    Key nextPosKey                             = pos.key();
+                    Key nextPosKey                             = pos.key_after(ttData.move);
                     auto [ttHitNext, ttDataNext, ttWriterNext] = tt.probe(nextPosKey);
-                    pos.undo_move(ttData.move);
 
                     // Check that the ttValue after the tt move would also trigger a cutoff
                     if (!is_valid(ttDataNext.value))
@@ -1343,6 +1426,10 @@ moves_loop:  // When in check, search starts here
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
+    if (duoMove)
+        mp.add_early_move(duoMove);
+    for (int i = 0; i < duoNextCount; ++i)
+        mp.add_early_move(duoNext[i]);
 
     value = bestValue;
 
@@ -1393,7 +1480,7 @@ moves_loop:  // When in check, search starts here
         // Step 15. Pruning at shallow depths.
         // Depth conditions are important for mate finding.
         if (!rootNode && pos.non_pawn_material(us) && bestValue != -VALUE_INFINITE
-            && !is_loss(bestValue))
+            && !is_loss(bestValue) && move != duoMove)
         {
             // Skip quiet moves if movecount exceeds our threshold
             if (moveCount >= (3 + depth * depth) / (2 - improving))
@@ -1595,6 +1682,10 @@ moves_loop:  // When in check, search starts here
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
         }
+
+        // The move of lc0 is less reduced
+        if (move == duoMove)
+            r = std::max(std::min(r, 0), r - duoReduce);
 
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
@@ -2305,7 +2396,7 @@ void SearchManager::clear() {
     bestPreviousAverageScore = VALUE_INFINITE;
     previousTimeReduction    = 0.85;
 
-    bestPreviousScore  = VALUE_INFINITE;
+    iterValue.fill(VALUE_ZERO);
     originalTimeAdjust = -1;
     tm.clear();
 }

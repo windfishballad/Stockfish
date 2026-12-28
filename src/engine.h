@@ -37,6 +37,7 @@
 #include "nnue/nnue_misc.h"
 #include "numa.h"
 #include "position.h"
+#include "duo.h"
 #include "search.h"
 #include "syzygy/tbprobe.h"  // for Stockfish::Depth
 #include "thread.h"
@@ -83,6 +84,7 @@ class Engine {
     bool set_numa_config_from_option(const std::string& o);
     void resize_threads();
     void set_tt_size(usize mb);
+    void set_duo(const std::string& name);
     void set_ponderhit(bool);
     void search_clear();
 
@@ -131,6 +133,7 @@ class Engine {
     OptionsMap                                        options;
     ThreadPool                                        threads;
     TranspositionTable                                tt;
+    duo::SfAnnouncer                                  duoAnnouncer;
     Eval::NNUE::EvalFile                              networkFile;
     LazyNumaReplicatedSystemWide<Eval::NNUE::Network> network;
     bool dirty;  // have histories and tt been modified since the last clear?

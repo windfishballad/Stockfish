@@ -30,8 +30,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include <cstring>
 
+#include "duo.h"
 #include "history.h"
 #include "misc.h"
 #include "nnue/nnue_accumulator.h"
@@ -60,6 +60,9 @@ namespace Eval::NNUE {
 class Network;
 }
 
+// The table which lc0 writes, see duo.h. Not open if there is no lc0
+extern duo::Lc0Table duoTable;
+
 namespace Search {
 
 // syzygy_extend_pv() may lead to PVs longer than MAX_PLY
@@ -67,47 +70,20 @@ struct RootPVMoves: public std::vector<Move> {
     RootPVMoves() { reserve(MAX_PLY); }
 };
 
-struct PVMoves {
-    Move  moves[MAX_PLY + 1];
-    usize length = 0;
-
-    Move*       begin() { return moves; }
-    const Move* begin() const { return moves; }
-    Move*       end() { return moves + length; }
-    const Move* end() const { return moves + length; }
-
-    Move&       operator[](usize index) { return moves[index]; }
-    const Move& operator[](usize index) const { return moves[index]; }
-
-    bool  empty() const { return length == 0; }
-    usize size() const { return length; }
-
-    void clear() { length = 0; }
-
-    void push_back(Move move) {
-        assert(length < MAX_PLY + 1);
-        moves[length++] = move;
-    }
-
-    void resize(usize newSize) {
-        assert(newSize <= length);
-        length = newSize;
-    }
-
+struct PVMoves: public ValueList<Move, MAX_PLY + 1> {
     void update(Move move, const PVMoves* childPv) {
-        assert(childPv == nullptr || childPv->size() <= MAX_PLY);
-        length = childPv ? childPv->length : 0;
+        clear();
+        push_back(move);
 
         if (childPv)
-            std::memcpy(moves + 1, childPv->moves, length * sizeof(Move));
-
-        moves[0] = move;
-        ++length;
+            append(childPv->begin(), childPv->end());
     }
 
     PVMoves& operator=(const RootPVMoves& rhs) {
-        length = std::min(rhs.size(), usize(MAX_PLY));
-        std::memcpy(moves, rhs.data(), length * sizeof(Move));
+        const usize newSize = std::min(rhs.size(), usize(MAX_PLY));
+
+        clear();
+        append(rhs.data(), rhs.data() + newSize);
         return *this;
     }
 };
@@ -315,7 +291,6 @@ class SearchManager {
 
     std::array<Value, 4> iterValue;
     double               previousTimeReduction;
-    Value                bestPreviousScore;
     Value                bestPreviousAverageScore;
     bool                 stopOnPonderhit;
 
@@ -325,6 +300,13 @@ class SearchManager {
 // Search::Worker is the class that does the actual search.
 // It is instantiated once per thread, and it is responsible for keeping track
 // of the search history, and storing data required for the search.
+// The nodes at a sufficient depth, by depth: 1 to 3, 4 to 6, 7 to 10 and more
+struct DuoStats {
+    struct Group {
+        u64 probes, hits, visits100, withMoves, sameMove, used;
+    } groups[4];
+};
+
 class Worker {
    public:
     Worker(
@@ -340,6 +322,9 @@ class Worker {
     bool is_mainthread() const { return threadIdx == 0; }
 
     void ensure_network_replicated();
+
+    // What the search finds in the table of lc0
+    DuoStats duoStats{};
 
     // Public because they need to be updatable by the stats
     ButterflyHistory mainHistory;
@@ -410,6 +395,12 @@ class Worker {
     ThreadPool&                                              threads;
     TranspositionTable&                                      tt;
     const LazyNumaReplicatedSystemWide<Eval::NNUE::Network>& network;
+
+    static constexpr int DuoOff      = 1 << 20;
+    int                  duoMinDepth = DuoOff;
+    bool                 duoMoves;
+    float                duoVisits, duoSlope;
+    int                  duoOrder, duoReduction, duoReduction2;
 
     // Used by NNUE
     Eval::NNUE::AccumulatorStack  accumulatorStack;

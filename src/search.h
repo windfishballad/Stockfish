@@ -30,6 +30,7 @@
 #include <string_view>
 #include <vector>
 
+#include "duo.h"
 #include "history.h"
 #include "misc.h"
 #include "nnue/nnue_accumulator.h"
@@ -56,6 +57,9 @@ class OptionsMap;
 namespace Eval::NNUE {
 class Network;
 }
+
+// The table which lc0 writes, see duo.h. Not open if there is no lc0
+extern duo::Lc0Table duoTable;
 
 namespace Search {
 
@@ -290,6 +294,13 @@ class SearchManager {
 // Search::Worker is the class that does the actual search.
 // It is instantiated once per thread, and it is responsible for keeping track
 // of the search history, and storing data required for the search.
+// The nodes at a sufficient depth, by depth: 1 to 3, 4 to 6, 7 to 10 and more
+struct DuoStats {
+    struct Group {
+        u64 probes, hits, visits100, withMoves, sameMove, used;
+    } groups[4];
+};
+
 class Worker {
    public:
     Worker(
@@ -305,6 +316,9 @@ class Worker {
     bool is_mainthread() const { return threadIdx == 0; }
 
     void ensure_network_replicated();
+
+    // What the search finds in the table of lc0
+    DuoStats duoStats{};
 
     // Public because they need to be updatable by the stats
     ButterflyHistory mainHistory;
@@ -374,6 +388,12 @@ class Worker {
     ThreadPool&                                              threads;
     TranspositionTable&                                      tt;
     const LazyNumaReplicatedSystemWide<Eval::NNUE::Network>& network;
+
+    static constexpr int DuoOff      = 1 << 20;
+    int                  duoMinDepth = DuoOff;
+    bool                 duoMoves;
+    float                duoVisits, duoSlope;
+    int                  duoOrder, duoReduction, duoReduction2;
 
     // Used by NNUE
     Eval::NNUE::AccumulatorStack  accumulatorStack;

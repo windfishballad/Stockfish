@@ -114,6 +114,10 @@ class TranspositionTable {
     // The hash function; its only external use is memory prefetching
     Cluster* get_cluster(const Key key) const;
 
+    // Where the table is, for the other engine which reads it
+    const void* data() const { return table; }
+    usize       cluster_count() const { return clusterCount; }
+
    private:
     friend struct TTEntry;
 

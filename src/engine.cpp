@@ -43,6 +43,7 @@
 #include "types.h"
 #include "uci.h"
 #include "ucioption.h"
+#include "zobrist.h"
 
 namespace Stockfish {
 
@@ -103,6 +104,26 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
           return std::nullopt;
       }));
 
+    // Name shared with an lc0 which searches the same positions, see duo.h
+    options.add(  //
+      "DuoName", Option("", [this](const Option& o) {
+          set_duo(o);
+          return std::nullopt;
+      }));
+
+    options.add("DuoMinDepth", Option(6, 1, 100));
+
+    // Tries the best move of lc0 early if it has enough visits: at least 2^x, x = DuoVisits / 100
+    // at depth 12 and DuoSlope / 100 more for each ply. Such a move is reduced less, by
+    // DuoReduction + DuoReduction2 for each doubling above that (1024: one ply)
+    options.add("DuoMoves", Option(false));
+    options.add("DuoVisits", Option(764, -3000, 3000));
+    // Moves of lc0 which come early, in its order. Only the first is reduced less
+    options.add("DuoOrder", Option(1, 1, duo::kMoves));
+    options.add("DuoSlope", Option(25, -200, 300));
+    options.add("DuoReduction", Option(2000, 0, 20000));
+    options.add("DuoReduction2", Option(300, 0, 10000));
+
     options.add(  //
       "Ponder", Option(false));
 
@@ -158,6 +179,12 @@ void Engine::go(Search::LimitsType& limits) {
     dirty = true;
     assert(limits.perft == 0);
     verify_network();
+
+    if (const std::string name = options["DuoName"]; !name.empty())
+    {
+        wait_for_search_finished();
+        duoTable.Open(name);
+    }
 
     threads.start_thinking(options, pos, limits);
 }
@@ -258,7 +285,22 @@ void Engine::resize_threads() {
 
 void Engine::set_tt_size(usize mb) {
     wait_for_search_finished();
+    duoAnnouncer.SetTable(nullptr, 0);
     tt.resize(mb, threads);
+    duoAnnouncer.SetTable(tt.data(), tt.cluster_count());
+}
+
+void Engine::set_duo(const std::string& name) {
+    wait_for_search_finished();
+    duoTable.Close();
+    duoAnnouncer.Stop();
+    if (name.empty())
+        return;
+    if (duoAnnouncer.Start(
+          name, duo::ZobristCheck(Zobrist::psq, Zobrist::enpassant, Zobrist::castling)))
+        duoAnnouncer.SetTable(tt.data(), tt.cluster_count());
+    else
+        sync_cout << "info string duo: can't create the shared file" << sync_endl;
 }
 
 void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }

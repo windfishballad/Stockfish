@@ -403,6 +403,7 @@ class Lc0Table {
     target->shares.store(shares, std::memory_order_relaxed);
   }
 
+  void PrefetchFilter(std::uint64_t key) const { __builtin_prefetch(&filter_[(key & filter_mask_) / 64]); }
   // Whether the position can be in the table.
   bool MayHave(std::uint64_t key) const {
     return filter_[(key & filter_mask_) / 64].load(std::memory_order_relaxed) >> (key % 64) & 1;

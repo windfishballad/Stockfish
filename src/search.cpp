@@ -805,7 +805,10 @@ void Search::Worker::do_move(
     // prefetch_key() does not model castling, en passant or promotion exactly.
     // The correction-history prefetches also approximate castling and promotion.
     // For these rare moves the prefetches land on unused lines.
-    prefetch(tt.get_cluster(pos.prefetch_key(move)));
+    const Key nextKey = pos.prefetch_key(move);
+    prefetch(tt.get_cluster(nextKey));
+    if (duoMinDepth != DuoOff)
+        duoTable.PrefetchFilter(nextKey);
 
     const Piece  pc = pos.moved_piece(move);
     const Square to = move.to_sq();
@@ -964,8 +967,8 @@ Value Search::Worker::search(
 
     // Step 4. Transposition table lookup
     const Key posKey = pos.key();
-    // The few deep nodes don't rely on the filter, which sometimes starts again
-    const bool askDuo = depth >= duoMinDepth && (depth >= 12 || duoTable.MayHave(posKey));
+    // The few very deep nodes don't rely on the filter, which sometimes starts again
+    const bool askDuo = depth >= duoMinDepth && (depth >= 20 || duoTable.MayHave(posKey));
     if (askDuo)
         duoTable.Prefetch(posKey);
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);

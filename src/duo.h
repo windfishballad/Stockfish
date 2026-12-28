@@ -28,7 +28,7 @@
 
 namespace duo {
 
-constexpr std::uint64_t kMagic = 0x33306f7564636c73ULL;  // Changes with the format.
+constexpr std::uint64_t kMagic = 0x34306f7564636c73ULL;  // Changes with the format.
 
 inline std::uint64_t MulHi(std::uint64_t a, std::uint64_t b) {
   __extension__ using uint128 = unsigned __int128;
@@ -233,7 +233,39 @@ class SfTable {
 
   bool Probe(std::uint64_t key, SfEntry* entry) const {
     alignas(8) char cluster[kClusterBytes];
-    if (!ok_ || !Read(key, cluster)) return false;
+    return ok_ && Read(key, cluster) && Find(key, cluster, entry);
+  }
+
+  // The same for many, which is much faster. Entries which are not found get no move and no bound.
+  void ProbeMany(const std::uint64_t* keys, SfEntry* entries, std::size_t count) const {
+    constexpr std::size_t kMany = 256;
+    alignas(64) char clusters[kMany * kClusterBytes];
+    iovec remote[kMany];
+    const std::uint64_t cluster_count = ok_ ? header()->cluster_count.load() : 0;
+    for (std::size_t start = 0; start < count; start += kMany) {
+      const std::size_t n = count - start < kMany ? count - start : kMany;
+      ::ssize_t got = 0;
+      if (cluster_count) {
+        const std::uint64_t table = header()->table;
+        for (std::size_t i = 0; i < n; ++i) {
+          remote[i] = {reinterpret_cast<void*>(table + MulHi(keys[start + i], cluster_count) * kClusterBytes),
+                       kClusterBytes};
+        }
+        iovec local{clusters, n * kClusterBytes};
+        got = ::process_vm_readv(static_cast<pid_t>(header()->pid), &local, 1, remote, n, 0);
+      }
+      for (std::size_t i = 0; i < n; ++i) {
+        SfEntry& entry = entries[start + i];
+        if (static_cast<::ssize_t>((i + 1) * kClusterBytes) > got ||
+            !Find(keys[start + i], clusters + i * kClusterBytes, &entry)) {
+          entry = {0, 0, 0, 0, kNoBound};
+        }
+      }
+    }
+  }
+
+ private:
+  static bool Find(std::uint64_t key, const char* cluster, SfEntry* entry) {
     std::uint64_t keys;
     std::memcpy(&keys, cluster, 8);
     for (int i = 0; i < 3; ++i) {
@@ -252,7 +284,6 @@ class SfTable {
     return false;
   }
 
- private:
   const SfHeader* header() const { return reinterpret_cast<const SfHeader*>(file_.data()); }
   bool Read(std::uint64_t key, char* cluster) const {
     const std::uint64_t count = header()->cluster_count;
@@ -287,14 +318,24 @@ static_assert(sizeof(Lc0Entry) == 32);
 struct alignas(64) Lc0Header {
   std::atomic<std::uint64_t> magic;
   std::uint64_t bucket_count;
+  std::uint64_t filter_mask;  // Bits - 1, a power of two.
 };
 
+// In front of the table is a filter with a bit for each position. It is small enough for the caches of the processor, so
+// a reader learns there that most of the positions are missing. Without it, each of them would be a read of the memory.
 class Lc0Table {
  public:
   bool Create(const std::string& name, std::size_t megabytes) {
     const std::uint64_t buckets = megabytes * 1024 * 1024 / sizeof(Bucket);
-    if (!file_.Create(FileName(name, "lc0"), sizeof(Lc0Header) + buckets * sizeof(Bucket))) return false;
+    // 8 bits for each entry, up to 8 MB.
+    std::uint64_t filter_bits = std::uint64_t(1) << 26;
+    while (filter_bits > buckets * 16 && filter_bits > 512) filter_bits /= 2;
+    if (!file_.Create(FileName(name, "lc0"), sizeof(Lc0Header) + filter_bits / 8 + buckets * sizeof(Bucket))) {
+      return false;
+    }
     header()->bucket_count = buckets;
+    header()->filter_mask = filter_bits - 1;
+    filter_used_ = 0;
     header()->magic.store(kMagic, std::memory_order_release);
     Setup();
     return true;
@@ -309,6 +350,7 @@ class Lc0Table {
     file_.Close();
   }
   void Clear() {
+    if (ok()) ClearFilter();
     for (std::uint64_t i = 0; ok() && i < count_; ++i) {
       for (auto& e : buckets_[i].entries) {
         e.check.store(0, std::memory_order_relaxed);
@@ -318,7 +360,19 @@ class Lc0Table {
   }
   bool ok() const { return buckets_; }
 
+  // For the writer, before a search. A full filter would let everything pass, then it starts again. The positions which
+  // are written again are back in it, the others are only found by readers who don't ask it.
+  void NewSearch() {
+    if (ok() && filter_used_ > filter_mask_ / 4) ClearFilter();
+  }
+
   void Write(std::uint64_t key, const Lc0Data& data, std::uint16_t generation) {
+    auto& word = filter_[(key & filter_mask_) / 64];
+    const std::uint64_t bit = std::uint64_t(1) << (key % 64);
+    // Most are there already, and the readers can keep their copy of the line.
+    if (!(word.load(std::memory_order_relaxed) & bit) && !(word.fetch_or(bit, std::memory_order_relaxed) & bit)) {
+      filter_used_.fetch_add(1, std::memory_order_relaxed);
+    }
     Bucket& bucket = buckets_[MulHi(key, count_)];
     Lc0Entry* target = nullptr;
     float lowest = 0;
@@ -347,6 +401,11 @@ class Lc0Table {
     target->value.store(value, std::memory_order_relaxed);
     target->moves.store(moves, std::memory_order_relaxed);
     target->shares.store(shares, std::memory_order_relaxed);
+  }
+
+  // Whether the position can be in the table.
+  bool MayHave(std::uint64_t key) const {
+    return filter_[(key & filter_mask_) / 64].load(std::memory_order_relaxed) >> (key % 64) & 1;
   }
 
   bool Probe(std::uint64_t key, Lc0Data* data) const {
@@ -386,13 +445,22 @@ class Lc0Table {
 
   Lc0Header* header() const { return reinterpret_cast<Lc0Header*>(file_.data()); }
   void Setup() {
-    buckets_ = reinterpret_cast<Bucket*>(file_.data() + sizeof(Lc0Header));
+    filter_ = reinterpret_cast<std::atomic<std::uint64_t>*>(file_.data() + sizeof(Lc0Header));
+    filter_mask_ = header()->filter_mask;
+    buckets_ = reinterpret_cast<Bucket*>(file_.data() + sizeof(Lc0Header) + (filter_mask_ + 1) / 8);
     count_ = header()->bucket_count;
+  }
+  void ClearFilter() {
+    for (std::uint64_t i = 0; i <= filter_mask_ / 64; ++i) filter_[i].store(0, std::memory_order_relaxed);
+    filter_used_ = 0;
   }
 
   SharedFile file_;
   Bucket* buckets_ = nullptr;
   std::uint64_t count_ = 0;
+  std::atomic<std::uint64_t>* filter_ = nullptr;
+  std::uint64_t filter_mask_ = 0;
+  std::atomic<std::uint64_t> filter_used_ = 0;
 };
 
 }  // namespace duo

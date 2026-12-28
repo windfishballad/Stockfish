@@ -964,7 +964,9 @@ Value Search::Worker::search(
 
     // Step 4. Transposition table lookup
     const Key posKey = pos.key();
-    if (depth >= duoMinDepth)
+    // The few deep nodes don't rely on the filter, which sometimes starts again
+    const bool askDuo = depth >= duoMinDepth && (depth >= 12 || duoTable.MayHave(posKey));
+    if (askDuo)
         duoTable.Prefetch(posKey);
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
@@ -981,7 +983,7 @@ Value Search::Worker::search(
     int  duoReduce    = 0;
     Move duoNext[duo::kMoves];
     int  duoNextCount = 0;
-    if (depth >= duoMinDepth && !excludedMove)
+    if (askDuo && !excludedMove)
     {
         auto&        g = duoStats.groups[depth < 4 ? 0 : depth < 7 ? 1 : depth < 11 ? 2 : 3];
         duo::Lc0Data lc0;

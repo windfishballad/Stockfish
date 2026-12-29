@@ -159,9 +159,6 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
            << "\nTablebases DTZ: " << std::setw(4) << dtz << " (" << s2 << ")";
     }
 
-    if (pos.accrual())
-        os << "\nReset mobility accrual: " << Rmob::to_string(pos.accrual());
-
     int rmobScore;
     if (Rmob::MaxCardinality >= popcount(pos.pieces()) && Rmob::probe(pos, rmobScore))
         os << "\nReset mobility (without accrual): " << Rmob::to_string(rmobScore);
@@ -668,7 +665,7 @@ void Position::set_accrual(int accrual) const {
     st->stalemate = false;
 
     // Nothing to track in normal chess
-    if (!Rmob::MaxCardinality)
+    if (!Rmob::Active)
     {
         st->accrual = 0;
         return;
@@ -1583,7 +1580,7 @@ Key Position::key_after(Move m) {
     const bool   doublePush = type_of(piece_on(from)) == PAWN && (int(to) ^ int(from)) == 16;
 
     // The accrual after the move is only known once it is made
-    if (Rmob::ActiveCardinality || m.type_of() != NORMAL || doublePush
+    if (Rmob::Active || m.type_of() != NORMAL || doublePush
         || (st->castlingRights & (castlingRightsMask[from] | castlingRightsMask[to])))
     {
         do_move(m);

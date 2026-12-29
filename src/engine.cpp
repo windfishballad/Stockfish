@@ -421,6 +421,8 @@ std::optional<PositionSetError> Engine::flip() { return pos.flip(); }
 std::string Engine::visualize() const {
     std::stringstream ss;
     ss << pos;
+    if (const int accrual = Rmob::accrual_with_own_mobility(pos, rmobAccrual))
+        ss << "\nReset mobility accrual: " << Rmob::to_string(accrual);
     return ss.str();
 }
 

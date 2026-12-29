@@ -353,7 +353,7 @@ inline Key Position::key() const { return adjust_key50(st->key); }
 // the side to move. lc0 computes the same key in the lazy duo, see its src/search/duo.cc.
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {
-    if (st->accrual && Rmob::ActiveCardinality)
+    if (st->accrual && Rmob::Active)
         k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual))) << 1;
 
     k ^= Rmob::KomiKey;

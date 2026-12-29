@@ -46,14 +46,45 @@ See also the Stockfish [documentation][wiki-usage-link] for further usage help.
 
 This fork can play for [reset mobility][rmob-link], created by Aloril of the
 TCEC: if there is no mate, leave the opponent with as few legal moves as
-possible. It needs the tablebases made by [rmobTB][rmobtb-link]. Without them it
-plays like Stockfish.
+possible.
+
+### How to ask for it
+
+**Each `go` command says what to play for.** Without `rmob` or `komi`, the engine
+plays normal chess like Stockfish, and all the draws are worth 0:
+
+| Command | The engine plays for |
+|---|---|
+| `go wtime 60000 btime 60000` | normal chess |
+| `go wtime 60000 btime 60000 rmob` | the best reset mobility, whatever it is |
+| `go wtime 60000 btime 60000 komi 3.75` | the [komi](#komi), `rmob` is not needed |
+
+For instance, to analyse an endgame for reset mobility:
+
+    setoption name RmobPath value /tb/rmob:/tb/dto:/tb/xtra
+    position fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1
+    go infinite rmob
+
+- **Setting `RmobPath` is not enough:** it only loads the tablebases. With a plain
+  `go` they are not used.
+- `rmob` and `komi` work with all the other parameters, in any order, but
+  before `searchmoves`. They count for this `go` only: send them each time.
+- Send the game with `position ... moves ...`, as usual: the engine finds from the
+  moves which reset mobility was already obtained.
+- **From a GUI:** [this version of Cute Chess][cutechess-link] adds them by itself in
+  its reset mobility games. Other GUIs send a plain `go`, so they get normal
+  chess.
+
+### Options
+
+The tablebases made by [rmobTB][rmobtb-link] are not required, but the engine plays
+reset mobility much better with them.
 
 | UCI option | Default | Meaning |
 |---|---|---|
 | `RmobPath` | | Folders of the `.rmob`, `.dto` and `.xtra` files, separated by `:` |
 | `RmobProbeDepth` | 1 | Minimum depth to probe the largest tablebases in the search |
-| `RmobProbeLimit` | 6 | Largest number of pieces to probe, 0 to turn reset mobility off |
+| `RmobProbeLimit` | 6 | Largest number of pieces to probe, 0 to play without the tablebases |
 
 - If the tablebases cover the position, the best move is played at once.
   Otherwise they are probed during the search. The `info` lines count these
@@ -76,12 +107,10 @@ Black wins. It is given with each `go` command:
 - With `komi 0.25` only a mate wins for White, and all the draws are won by
   Black. With `komi -0.25` it is the opposite. Syzygy draws are then wins and
   losses.
-- It has to be a multiple of 0.25, between -64 and 64. Without `komi`, or with `komi 0`,
-  there is none.
+- It has to be a multiple of 0.25, between -64 and 64. `komi 0` is the same as
+  `rmob`: there is none.
 - Games won or lost by the komi are scored like mates: the distance is only
   exact if the tablebases cover the position.
-- It is ignored, with an `info string`, if there are no reset mobility
-  tablebases.
 
 ## Files
 
@@ -201,4 +230,5 @@ project][lc0-data-link], which is made available under the [Open Database Licens
 [release-badge]:      https://img.shields.io/github/v/release/official-stockfish/Stockfish?style=for-the-badge&label=official%20release
 [website-badge]:      https://img.shields.io/website?style=for-the-badge&down_color=red&down_message=Offline&label=website&up_color=success&up_message=Online&url=https%3A%2F%2Fstockfishchess.org
 [rmob-link]:         https://wiki.chessdom.org/R-Mobility
+[cutechess-link]:    https://github.com/windfishballad/tceccutechess
 [rmobtb-link]:       https://github.com/windfishballad/rmobTB

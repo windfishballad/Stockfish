@@ -162,6 +162,7 @@ struct LimitsType {
         movestogo = depth = mate = perft = infinite = 0;
         nodes                                       = 0;
         komi                                        = 0;
+        rmob                                        = false;
         ponderMode                                  = false;
     }
 
@@ -172,6 +173,7 @@ struct LimitsType {
     int                      movestogo, depth, mate, perft, infinite;
     u64                      nodes;
     bool                     ponderMode;
+    bool                     rmob;  // play for reset mobility, otherwise all the draws are equal
     int                      komi;  // reset mobility komi in quarters of G, 0 if there is none
 };
 

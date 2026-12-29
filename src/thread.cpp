@@ -311,11 +311,9 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         for (const auto& m : MoveList<ALL>(pos))
             rootMoves.emplace_back(m);
 
-    // If the reset mobility tablebases cover the position, the best move is played without searching
-    Rmob::Config rmobConfig = Rmob::config(options, limits.komi);
-
-    if (limits.komi && !Rmob::Komi)
-        sync_cout << "info string The komi is ignored without reset mobility tablebases" << sync_endl;
+    // Normal chess unless the go command asks for reset mobility. If its tablebases cover the position, the best
+    // move is played without searching
+    Rmob::Config rmobConfig = Rmob::config(options, limits.rmob, limits.komi);
 
     rmobConfig.rootSolved = pos.count<ALL_PIECES>() <= rmobConfig.cardinality
                          && !pos.can_castle(ANY_CASTLING)
@@ -329,7 +327,7 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
 
         // With reset mobility, draws are not all equal: the moves which draw are searched together, and
         // probes during the search remain useful
-        if (rmobConfig.cardinality && tbConfig.rootInTB)
+        if (Rmob::Active && tbConfig.rootInTB)
         {
             for (auto& rm : rootMoves)
                 if (!is_decisive(rm.tbScore))
@@ -372,7 +370,7 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
             th->worker->rootMoves                                                = rootMoves;
             th->worker->rootPos.set(pos.fen(), pos.is_chess960());
             th->worker->rootPos.copy_state_infos(pos);
-            if (rmobConfig.cardinality)
+            if (Rmob::Active)
                 th->worker->rootPos.set_tracked_accrual(trackedAccrual);
             th->worker->tbConfig   = tbConfig;
             th->worker->rmobConfig = rmobConfig;

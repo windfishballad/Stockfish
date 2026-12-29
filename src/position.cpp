@@ -159,9 +159,6 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
            << "\nTablebases DTZ: " << std::setw(4) << dtz << " (" << s2 << ")";
     }
 
-    if (pos.accrual())
-        os << "\nReset mobility accrual: " << Rmob::to_string(pos.accrual());
-
     int rmobScore;
     if (Rmob::MaxCardinality >= popcount(pos.pieces()) && Rmob::probe(pos, rmobScore))
         os << "\nReset mobility (without accrual): " << Rmob::to_string(rmobScore);
@@ -667,6 +664,13 @@ void Position::set_accrual(int accrual) const {
 
     st->accrual   = accrual;
     st->stalemate = false;
+
+    // Nothing to track in normal chess
+    if (!Rmob::Active)
+    {
+        st->accrual = 0;
+        return;
+    }
 
     // Nearly always, a few pieces which are not pinned have enough moves
     if (!checkers())

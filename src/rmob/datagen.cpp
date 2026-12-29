@@ -309,6 +309,7 @@ Search::RootMove Engine::search_rmob_game(Position& position, int accrual, u64 n
     Search::LimitsType limits;
     limits.startTime = now();
     limits.nodes     = nodes;
+    limits.rmob      = true;  // otherwise it would play normal chess
     threads.start_thinking(options, position, limits, accrual);
     wait_for_search_finished();
     return threads.main_root_move();
@@ -327,7 +328,7 @@ void Engine::datagen(std::istream& is) {
     wait_for_search_finished();
     verify_network();
 
-    const int cardinality = Rmob::config(options, 0).cardinality;
+    const int cardinality = Rmob::config(options, true, 0).cardinality;
     if (!cardinality)
     {
         sync_cout << "info string datagen: set RmobPath first" << sync_endl;
@@ -405,7 +406,7 @@ void Engine::rmobmatch(std::istream& is) {
     wait_for_search_finished();
     verify_network();
 
-    const int cardinality = Rmob::config(options, 0).cardinality;
+    const int cardinality = Rmob::config(options, true, 0).cardinality;
     if (!cardinality)
     {
         sync_cout << "info string rmobmatch: set RmobPath first" << sync_endl;

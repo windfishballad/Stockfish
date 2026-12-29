@@ -231,9 +231,12 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             limits.infinite = 1;
         else if (token == "ponder")
             limits.ponderMode = true;
+        else if (token == "rmob")
+            limits.rmob = true;
         else if (token == "komi")
         {
             std::string komi;
+            limits.rmob = true;
             if (!(is >> komi) || !Rmob::parse_komi(komi, limits.komi))
                 is.setstate(std::ios::failbit);
         }

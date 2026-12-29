@@ -325,7 +325,7 @@ inline Key Position::key() const { return adjust_key50(st->key); }
 // the accrual is seen from the other side, and what this side concedes is not known yet.
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {
-    if (st->accrual && Rmob::ActiveCardinality)
+    if (st->accrual && Rmob::Active)
         k ^= make_key(u64(1000 + (AfterMove ? -st->accrual : st->accrual)));
 
     k ^= Rmob::KomiKey;

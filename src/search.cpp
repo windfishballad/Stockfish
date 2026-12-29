@@ -905,7 +905,7 @@ Value Search::Worker::search(
     assert(!(PvNode && cutNode));
 
     // With reset mobility a stalemate is better than any other draw for the side which delivers it
-    if (!rootNode && rmobConfig.cardinality && pos.is_stalemate())
+    if (!rootNode && Rmob::Active && pos.is_stalemate())
         return Rmob::stalemated_value(pos, ss->ply);
 
     // Check if we have an upcoming move that draws by repetition
@@ -1127,7 +1127,7 @@ Value Search::Worker::search(
             if (err != TB::ProbeState::FAIL)
             {
                 std::tie(tbValue, bound) = tablebase_score(wdl, ss->ply, tbConfig.useRule50 && pos.has_rule50());
-                drawRange                = rmobConfig.cardinality && bound == BOUND_EXACT;
+                drawRange                = Rmob::Active && bound == BOUND_EXACT;
 
                 // If only a mate is good enough with this komi, a side which gives it and can't win has lost. A win which
                 // is prevented by the 50-move rule may still be one, as explained below.
@@ -1753,7 +1753,7 @@ moves_loop:  // When in check, search starts here
     // must be a mate or a stalemate (just a fail low score if we are in a
     // singular extension search).
     // With reset mobility stalemates have already returned, except after a null move, where it is not a real one.
-    assert(moveCount || excludedMove || ss->inCheck || !rmobConfig.cardinality
+    assert(moveCount || excludedMove || ss->inCheck || !Rmob::Active
            || (ss - 1)->currentMove == Move::null());
     if (!moveCount)
         bestValue = excludedMove ? alpha : ss->inCheck ? mated_in(ss->ply) : VALUE_DRAW;
@@ -1850,7 +1850,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     assert(-VALUE_INFINITE <= alpha && alpha < beta && beta <= VALUE_INFINITE);
     assert(PvNode || (alpha == beta - 1));
 
-    if (rmobConfig.cardinality && pos.is_stalemate())
+    if (Rmob::Active && pos.is_stalemate())
     {
         if (PvNode)
             ss->pv->clear();
@@ -2484,7 +2484,7 @@ void SearchManager::output_pv(Search::Worker&           worker,
             v = VALUE_ZERO;
 
         // With reset mobility the score of a draw comes from the search, up to a stalemate
-        const bool isRmobDraw = worker.tbConfig.rootInTB && worker.rmobConfig.cardinality
+        const bool isRmobDraw = worker.tbConfig.rootInTB && Rmob::Active
                              && !is_decisive(rootMoves[i].tbScore);
         if (isRmobDraw && !is_mate_or_mated(v))
         {

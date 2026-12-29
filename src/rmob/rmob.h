@@ -46,7 +46,7 @@ constexpr int SCORE_MATE      = 127;
 constexpr int SCORE_STALEMATE = 126;
 
 struct Config {
-    int   cardinality = 0;  // 0 if there are no reset mobility tablebases
+    int   cardinality = 0;  // 0 if there are no reset mobility tablebases to use
     Depth probeDepth  = 0;
 
     // The root moves have been ranked with the tablebases: the first one is the best and there is nothing to search
@@ -57,8 +57,12 @@ struct Config {
 // Largest number of pieces of the tablebases found
 extern int MaxCardinality;
 
-// Largest number of pieces of the tablebases used by the current search, 0 without them. Reset mobility only changes
-// the search if it is not 0. The 50-move rule does not apply to positions with this number of pieces or less.
+// The current search plays for reset mobility, with or without tablebases: it was asked by "rmob" or "komi" in the go
+// command. Otherwise the tablebases are not used, and the search is the one of normal chess.
+extern bool Active;
+
+// Largest number of pieces of the tablebases used by the current search, 0 without them. The 50-move rule does not apply
+// to positions with this number of pieces or less.
 extern int ActiveCardinality;
 
 // With a komi, White wins if it has secured a better reset mobility than the komi, draws if it is equal, and loses
@@ -69,7 +73,7 @@ extern int Komi;
 // With this komi, or its opposite, only a mate is good enough: draws are all lost for the side which gives the komi
 constexpr int KOMI_MATE_ONLY = 1;
 
-// Separates the entries of the hash table made with different komis
+// Separates the entries of the hash table made for normal chess, for reset mobility, and with different komis
 extern Key KomiKey;
 
 // Positions keep track of the accrual during the search, but only up to this number of legal moves. Without a komi these
@@ -84,8 +88,8 @@ void   init(const std::string& paths);
 bool parse_komi(const std::string& text, int& komi);
 
 
-// For a new search, with the komi of the go command. Also sets ActiveCardinality, Komi, KomiKey and TrackedMobility.
-Config config(const OptionsMap& options, int komi);
+// For a new search, with what the go command asks. Also sets Active, ActiveCardinality, Komi, KomiKey and TrackedMobility.
+Config config(const OptionsMap& options, bool active, int komi);
 
 // Score of a position just after a capture or a pawn move. Returns false if there is no table for it.
 bool probe(const Position& pos, int& score);
@@ -124,7 +128,7 @@ int komi_result(int score, const Position& pos);
 // is not known, so these are tablebase wins and losses. If the accrual is not tracked, the side which gives
 // the komi loses.
 inline Value draw_value(int trackedAccrual, const Position& pos, int ply) {
-    if (!ActiveCardinality)
+    if (!Active)
         return VALUE_DRAW;
     if (Komi)
         return komi_result(trackedAccrual, pos) * (VALUE_TB - ply);
@@ -140,7 +144,7 @@ inline Value max_draw_value() { return Komi ? VALUE_MATE : max_stalemate_value()
 
 // Value of a stalemate for the side which has no legal move. With a komi it is worth a mate.
 inline Value stalemated_value(const Position& pos, int ply) {
-    if (!ActiveCardinality)
+    if (!Active)
         return VALUE_DRAW;
     if (Komi)
         return komi_result(-SCORE_STALEMATE, pos) * mate_in(ply);

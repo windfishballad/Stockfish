@@ -32,9 +32,10 @@
 
 namespace Stockfish::Rmob {
 
-int MaxCardinality;
-int ActiveCardinality;
-int Komi;
+int  MaxCardinality;
+bool Active;
+int  ActiveCardinality;
+int  Komi;
 Key KomiKey;
 int TrackedMobility = DEFAULT_TRACKED_MOBILITY;
 
@@ -164,14 +165,15 @@ bool parse_komi(const std::string& text, int& komi) {
     return true;
 }
 
-Config config(const OptionsMap& options, int komi) {
+Config config(const OptionsMap& options, bool active, int komi) {
     Config config;
-    config.cardinality = std::min(int(options["RmobProbeLimit"]), MaxCardinality);
+    config.cardinality = active ? std::min(int(options["RmobProbeLimit"]), MaxCardinality) : 0;
     config.probeDepth  = Depth(int(options["RmobProbeDepth"]));
+    Active             = active;
     ActiveCardinality  = config.cardinality;
 
-    Komi            = config.cardinality ? komi : 0;
-    KomiKey         = Komi ? make_key(2000 + Komi) : 0;
+    Komi            = active ? komi : 0;
+    KomiKey         = active ? make_key(2000 + Komi) : 0;
     TrackedMobility = Komi ? std::abs(Komi) / 4 : DEFAULT_TRACKED_MOBILITY;
 
     return config;

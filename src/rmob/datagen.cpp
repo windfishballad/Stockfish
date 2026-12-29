@@ -173,7 +173,7 @@ void Engine::datagen(std::istream& is) {
     wait_for_search_finished();
     verify_network();
 
-    const int cardinality = Rmob::config(options, 0).cardinality;
+    const int cardinality = Rmob::config(options, true, 0).cardinality;
     if (!cardinality)
     {
         sync_cout << "info string datagen: set RmobPath first" << sync_endl;
@@ -209,6 +209,7 @@ void Engine::datagen(std::istream& is) {
 
     Search::LimitsType limits;
     limits.nodes = s.nodes;
+    limits.rmob  = true;  // otherwise it would play normal chess
 
     u64 played = 0, positions = 0;
 

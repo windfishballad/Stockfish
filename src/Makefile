@@ -61,12 +61,12 @@ endif
 
 ### Executable name
 ifeq ($(target_windows),yes)
-	EXE = stockfish.exe
+	EXE = mobFish.exe
 else ifneq (,$(findstring wasm,$(ARCH)))
 	TARGET_KERNEL := Emscripten
-	EXE = stockfish.js
+	EXE = mobFish.js
 else
-	EXE = stockfish
+	EXE = mobFish
 endif
 
 ### Installation dir definitions
@@ -984,7 +984,7 @@ endif
 
 help:
 	@echo "" && \
-	echo "To compile stockfish, type: " && \
+	echo "To compile mobFish, type: " && \
 	echo "" && \
 	echo "make -j target [ARCH=arch] [COMP=compiler] [COMPCXX=cxx]" && \
 	echo "" && \
@@ -1184,19 +1184,19 @@ clean: objclean profileclean universalclean
 
 # clean binaries and objects
 objclean:
-	@rm -f stockfish stockfish.exe \
-	  $(foreach ext,cmd cmd.tmp,$(addsuffix .$(ext),.stockfish .stockfish.exe .stockfish.js)) \
-	  $(foreach ext,cmd cmd.tmp,$(addprefix $(TEMP_DIR)/.,$(addsuffix .$(ext),$(OBJS) stockfish stockfish.exe stockfish.js))) \
+	@rm -f mobFish mobFish.exe mobFish.js \
+	  $(foreach ext,cmd cmd.tmp,$(addsuffix .$(ext),.mobFish .mobFish.exe .mobFish.js)) \
+	  $(foreach ext,cmd cmd.tmp,$(addprefix $(TEMP_DIR)/.,$(addsuffix .$(ext),$(OBJS) mobFish mobFish.exe mobFish.js))) \
 	  $(foreach dir,. syzygy rmob nnue nnue/features,$(addprefix $(dir)/,*.o .*.o.cmd .*.o.cmd.tmp))
 
 # clean auxiliary profiling files
 profileclean:
 	@rm -rf profdir
-	@rm -f $(TEMP_DIR)/PGOBENCH.out $(TEMP_DIR)/stockfish.profdata $(call link_scratch,$(TEMP_DIR)/stockfish)
+	@rm -f $(TEMP_DIR)/PGOBENCH.out $(TEMP_DIR)/stockfish.profdata $(call link_scratch,$(TEMP_DIR)/mobFish)
 	@rm -f bench.txt *.gcda *.gcno ./syzygy/*.gcda ./nnue/*.gcda ./nnue/features/*.gcda *.s PGOBENCH.out
 	@rm -f stockfish.profdata *.profraw
-	@rm -f stockfish.*args*
-	@rm -f stockfish.*lt*
+	@rm -f mobFish.*args*
+	@rm -f mobFish.*lt*
 	@rm -f stockfish.res
 	@rm -f ./-lstdc++.res
 

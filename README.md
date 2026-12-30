@@ -44,6 +44,10 @@ See also the Stockfish [documentation][wiki-usage-link] for further usage help.
 
 ## Reset mobility
 
+This is mobFish, Stockfish which can also play for reset mobility. The program is
+called `mobFish`. [mobLa](https://github.com/windfishballad/lc0/tree/mobLa) is the
+same for Leela.
+
 This fork can play for [reset mobility][rmob-link], created by Aloril of the
 TCEC: if there is no mate, leave the opponent with as few legal moves as
 possible.

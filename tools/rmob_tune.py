@@ -486,7 +486,7 @@ def spsa(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    engine = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "stockfish")
+    engine = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "mobFish")
     cpus = os.cpu_count() or 1
 
     p = commands.add_parser("fit")

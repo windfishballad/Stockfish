@@ -125,6 +125,14 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     options.add("DuoReduction", Option(2000, 0, 20000));
     options.add("DuoReduction2", Option(300, 0, 10000));
 
+    // Uses the value of lc0 as evaluation where the search would use the one of the hash table: if the table has none, or
+    // if lc0 has more visits than its depth is worth, 2^x, x = (DuoEvalVisits + DuoEvalSlope * depth) / 100.
+    // 0: never, 1: in the main search, 2: in the quiescence search too. Not below DuoMinDepth in the main search
+    options.add("DuoEval", Option(0, 0, 2));
+    options.add("DuoEvalMinVisits", Option(1, 1, 1000000));
+    options.add("DuoEvalVisits", Option(200, -3000, 3000));
+    options.add("DuoEvalSlope", Option(50, -200, 300));
+
     options.add(  //
       "Ponder", Option(false));
 

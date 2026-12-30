@@ -362,6 +362,27 @@ duo::Lc0Table duoTable;
 
 namespace {
 
+// The value for which the win rate model says these wins minus losses, of lc0
+Value duo_value(float q, const Position& pos) {
+    // For each material: b of the model, and cosh(a / b)
+    static const auto Model = [] {
+        std::array<std::pair<float, float>, 79> m{};
+        for (int i = 0; i < 79; ++i)
+        {
+            const auto [a, b] = win_rate_params(i);
+            m[i]              = {float(b), float(std::cosh(a / b))};
+        }
+        return m;
+    }();
+    const int material = pos.count<PAWN>() + 3 * (pos.count<KNIGHT>() + pos.count<BISHOP>())
+                       + 5 * pos.count<ROOK>() + 9 * pos.count<QUEEN>();
+    const auto [b, c] = Model[std::min(material, 78)];
+    q                 = std::clamp(q, -0.999f, 0.999f);
+    // q = sinh(x) / (cosh(x) + c), x = value / b
+    const float x = std::log((std::abs(q) * c + std::sqrt(q * q * (c * c - 1) + 1)) / (1 - std::abs(q)));
+    return Value(std::lround(q < 0 ? -b * x : b * x));
+}
+
 void output_duo_stats(ThreadPool& threads) {
     static constexpr const char* Names[] = {"d1-3", "d4-6", "d7-10", "d11+"};
     std::stringstream            ss;
@@ -383,10 +404,26 @@ void output_duo_stats(ThreadPool& threads) {
            << sum.visits100 << " moves " << sum.withMoves << " same " << sum.sameMove << " used "
            << sum.used;
     }
+    u64 sum[4] = {};
+    for (auto&& th : threads)
+        for (int i = 0; i < 4; ++i)
+            sum[i] += th->worker->duoStats.evals[i];
+    ss << " | evals search no value " << sum[0] << " instead " << sum[1] << " qsearch no value "
+       << sum[2] << " instead " << sum[3];
     sync_cout << ss.str() << sync_endl;
 }
 
 }  // namespace
+
+// Whether the value of lc0 is a better evaluation than the one of the hash table, or than the static one if the table has
+// none which can be used
+bool Search::Worker::duo_eval_better(const duo::Lc0Data& lc0, bool useTT, Depth ttDepth, int stats) {
+    if (lc0.visits < duoEvalMinVisits
+        || (useTT && std::log2(lc0.visits) < duoEvalVisits + duoEvalSlope * std::max(ttDepth, 0)))
+        return false;
+    ++duoStats.evals[stats + useTT];
+    return true;
+}
 
 void Search::Worker::start_searching() {
 
@@ -398,6 +435,10 @@ void Search::Worker::start_searching() {
     duoOrder      = int(options["DuoOrder"]);
     duoReduction  = int(options["DuoReduction"]);
     duoReduction2 = int(options["DuoReduction2"]);
+    duoEval          = int(options["DuoEval"]);
+    duoEvalMinVisits = int(options["DuoEvalMinVisits"]);
+    duoEvalVisits    = int(options["DuoEvalVisits"]) / 100.0f;
+    duoEvalSlope     = int(options["DuoEvalSlope"]) / 100.0f;
     duoMinDepth = duoTable.ok() ? int(options["DuoMinDepth"]) : DuoOff;
 
     // Non-main threads go directly to iterative_deepening()
@@ -1043,10 +1084,10 @@ Value Search::Worker::search(
     int  duoReduce    = 0;
     Move duoNext[duo::kMoves];
     int  duoNextCount = 0;
+    duo::Lc0Data lc0;
     if (askDuo && !excludedMove)
     {
         auto&        g = duoStats.groups[depth < 4 ? 0 : depth < 7 ? 1 : depth < 11 ? 2 : 3];
-        duo::Lc0Data lc0;
         ++g.probes;
         if (duoTable.Probe(posKey, &lc0))
         {
@@ -1093,7 +1134,12 @@ Value Search::Worker::search(
         unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
         ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
         // ttValue can be used as a better position evaluation
-        eval = supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
+        const bool useTT = supports_eval_adjustment(ttData, ss->staticEval);
+        if (duoEval && !(useTT && is_decisive(ttData.value))
+            && duo_eval_better(lc0, useTT, ttData.depth, 0))
+            eval = duo_value(lc0.q, pos);
+        else
+            eval = useTT ? ttData.value : ss->staticEval;
 
         // Static evaluation is saved as it was before adjustment by correction history
         if (!ttHit)
@@ -1480,7 +1526,7 @@ moves_loop:  // When in check, search starts here
         // Step 15. Pruning at shallow depths.
         // Depth conditions are important for mate finding.
         if (!rootNode && pos.non_pawn_material(us) && bestValue != -VALUE_INFINITE
-            && !is_loss(bestValue) && move != duoMove)
+            && !is_loss(bestValue) && !(move == duoMove && duoReduce))
         {
             // Skip quiet moves if movecount exceeds our threshold
             if (moveCount >= (3 + depth * depth) / (2 - improving))
@@ -2011,9 +2057,14 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         // ttValue can be used as a better position evaluation
-        bestValue = supports_eval_adjustment(ttData, ss->staticEval) && !is_decisive(ttData.value)
-                    ? ttData.value
-                    : ss->staticEval;
+        const bool useTT =
+          supports_eval_adjustment(ttData, ss->staticEval) && !is_decisive(ttData.value);
+        duo::Lc0Data lc0;
+        if (duoEval == 2 && duoMinDepth != DuoOff && duoTable.MayHave(posKey)
+            && duoTable.Probe(posKey, &lc0) && duo_eval_better(lc0, useTT, ttData.depth, 2))
+            bestValue = duo_value(lc0.q, pos);
+        else
+            bestValue = useTT ? ttData.value : ss->staticEval;
 
         // Stand pat. Return immediately if static value is at least beta
         if (bestValue >= beta)

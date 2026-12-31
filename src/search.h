@@ -307,6 +307,9 @@ struct DuoStats {
     struct Group {
         u64 probes, hits, visits100, withMoves, sameMove, used;
     } groups[4];
+    // Values of lc0 used as evaluation: in search() without a value of the hash table, and instead of one, then the same
+    // in qsearch()
+    u64 evals[4];
 };
 
 class Worker {
@@ -403,6 +406,9 @@ class Worker {
     bool                 duoMoves;
     float                duoVisits, duoSlope;
     int                  duoOrder, duoReduction, duoReduction2;
+    int                  duoEval, duoEvalMinVisits;
+    float                duoEvalVisits, duoEvalSlope;
+    bool duo_eval_better(const duo::Lc0Data& lc0, bool useTT, Depth ttDepth, int stats);
 
     // Used by NNUE
     Eval::NNUE::AccumulatorStack  accumulatorStack;

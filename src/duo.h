@@ -386,7 +386,8 @@ class Lc0Table {
         target = &e;
         break;
       }
-      const float worth = Generation(v) == generation ? Visits(v) : -1.0f;
+      // An empty place first, then what an earlier search has left, then the least visited.
+      const float worth = !v ? -2.0f : Generation(v) == generation ? Visits(v) : -1.0f;
       if (!target || worth < lowest) {
         target = &e;
         lowest = worth;

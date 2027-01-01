@@ -62,6 +62,7 @@ class UCIEngine {
     static Move        to_move(const Position& pos, std::string str);
 
     Search::LimitsType parse_limits(std::istream& is);
+    Rmob::Game         parse_game(std::istream& is);
 
     auto& engine_options() { return engine.get_options(); }
 

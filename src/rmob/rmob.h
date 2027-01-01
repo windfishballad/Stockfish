@@ -45,6 +45,14 @@ namespace Stockfish::Rmob {
 constexpr int SCORE_MATE      = 127;
 constexpr int SCORE_STALEMATE = 126;
 
+// What a game is played for, as announced by ucinewgame and asked by each go command
+struct Game {
+    bool active = false;  // reset mobility, otherwise all the draws are equal
+    int  komi   = 0;      // in quarters of G, 0 if there is none
+
+    bool operator!=(const Game& g) const { return active != g.active || komi != g.komi; }
+};
+
 struct Config {
     int   cardinality = 0;  // 0 if there are no reset mobility tablebases to use
     Depth probeDepth  = 0;

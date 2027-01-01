@@ -161,6 +161,16 @@ Engine::perft(const std::string& fen, Depth depth, bool isChess960) {
 }
 
 void Engine::go(Search::LimitsType& limits) {
+    // ucinewgame should have announced the same game. If it didn't, do here what it would have done, except that the
+    // hash table can stay: its keys depend on the game.
+    if (const Rmob::Game game{limits.rmob, limits.komi}; game != rmobGame)
+    {
+        wait_for_search_finished();
+        if (dirty)
+            threads.clear();
+        rmobGame = game;
+    }
+
     dirty = true;
     assert(limits.perft == 0);
     verify_network();
@@ -168,6 +178,11 @@ void Engine::go(Search::LimitsType& limits) {
     threads.start_thinking(options, pos, limits, rmobAccrual);
 }
 void Engine::stop() { threads.stop = true; }
+
+void Engine::new_game(const Rmob::Game& game) {
+    search_clear();
+    rmobGame = game;
+}
 
 void Engine::search_clear() {
     wait_for_search_finished();

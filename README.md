@@ -48,9 +48,10 @@ This is mobFish, Stockfish which can also play for reset mobility. The program i
 called `mobFish`. [mobLa](https://github.com/windfishballad/mobLa) is the
 same for Leela.
 
-This fork can play for [reset mobility][rmob-link], created by Aloril of the
-TCEC: if there is no mate, leave the opponent with as few legal moves as
-possible.
+This fork can play for reset mobility, invented by Aloril of the TCEC: if there
+is no mate, leave the opponent with as few legal moves as possible. See
+[R-Mobility][rmob-link] on the TCEC wiki. The generated tablebases can be browsed
+and downloaded at [rmob.ai][rmobai-link].
 
 ### How to ask for it
 
@@ -246,3 +247,4 @@ project][lc0-data-link], which is made available under the [Open Database Licens
 [rmob-link]:         https://wiki.chessdom.org/R-Mobility
 [cutechess-link]:    https://github.com/windfishballad/tceccutechess
 [rmobtb-link]:       https://github.com/windfishballad/rmobTB
+[rmobai-link]:       https://rmob.ai

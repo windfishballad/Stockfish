@@ -138,7 +138,7 @@ void UCIEngine::loop() {
         else if (token == "position")
             position(is);
         else if (token == "ucinewgame")
-            engine.search_clear();
+            engine.new_game(parse_game(is));
         else if (token == "isready")
             sync_cout << "readyok" << sync_endl;
 
@@ -186,6 +186,25 @@ void UCIEngine::loop() {
                       << sync_endl;
 
     } while (token != "quit" && cli.argc <= 1);  // The command-line arguments are one-shot
+}
+
+// Reads what follows ucinewgame: "rmob" or "komi X" for a reset mobility game, as in the go command
+Rmob::Game UCIEngine::parse_game(std::istream& is) {
+    Rmob::Game  game;
+    std::string token;
+
+    while (is >> token)
+        if (token == "rmob")
+            game.active = true;
+        else if (token == "komi")
+        {
+            std::string komi;
+            game.active = true;
+            if (!(is >> komi) || !Rmob::parse_komi(komi, game.komi))
+                terminate_on_critical_error("Invalid argument for 'komi'");
+        }
+
+    return game;
 }
 
 Search::LimitsType UCIEngine::parse_limits(std::istream& is) {

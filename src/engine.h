@@ -87,6 +87,8 @@ class Engine {
     void set_duo(const std::string& name);
     void set_ponderhit(bool);
     void search_clear();
+    // blocking call to prepare everything for a new game, played for normal chess or reset mobility
+    void new_game(const Rmob::Game&);
 
     void set_on_update_no_moves(std::function<void(const InfoShort&)>&&);
     void set_on_update_full(std::function<void(const InfoFull&)>&&);
@@ -129,6 +131,8 @@ class Engine {
 
     Position pos;
     int      rmobAccrual = 0;  // reset mobility accrual in pos, see rmob.h
+
+    Rmob::Game rmobGame;  // what the histories are for
 
     OptionsMap                                        options;
     ThreadPool                                        threads;

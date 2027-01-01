@@ -44,36 +44,49 @@ See also the Stockfish [documentation][wiki-usage-link] for further usage help.
 
 ## Reset mobility
 
+This is mobFish, Stockfish which can also play for reset mobility. The program is
+called `mobFish`. [mobLa](https://github.com/windfishballad/mobLa) is the
+same for Leela.
+
 This fork can play for [reset mobility][rmob-link], created by Aloril of the
 TCEC: if there is no mate, leave the opponent with as few legal moves as
 possible.
 
 ### How to ask for it
 
-**Each `go` command says what to play for.** Without `rmob` or `komi`, the engine
-plays normal chess like Stockfish, and all the draws are worth 0:
+**Say it twice: in `ucinewgame` for the game, and in each `go` command.** Without
+`rmob` or `komi`, the engine plays normal chess like Stockfish, and all the draws
+are worth 0:
 
-| Command | The engine plays for |
-|---|---|
-| `go wtime 60000 btime 60000` | normal chess |
-| `go wtime 60000 btime 60000 rmob` | the best reset mobility, whatever it is |
-| `go wtime 60000 btime 60000 komi 3.75` | the [komi](#komi), `rmob` is not needed |
+| New game | Each move | The engine plays for |
+|---|---|---|
+| `ucinewgame` | `go wtime 60000 btime 60000` | normal chess |
+| `ucinewgame rmob` | `go wtime 60000 btime 60000 rmob` | the best reset mobility, whatever it is |
+| `ucinewgame komi 3.75` | `go wtime 60000 btime 60000 komi 3.75` | the [komi](#komi), `rmob` is not needed |
+
+- **`ucinewgame` prepares the engine for this game:** it clears what was learnt in
+  the one before. Send `isready` after it and wait for `readyok`, so that this
+  doesn't take time from the clock.
+- **`go` has the last word.** If it is for another game than `ucinewgame`, the
+  engine changes to it, but the preparation is then done on the clock. So GUIs which
+  only send a plain `ucinewgame` still work.
 
 For instance, to analyse an endgame for reset mobility:
 
     setoption name RmobPath value /tb/rmob:/tb/dto:/tb/xtra
+    ucinewgame rmob
     position fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1
     go infinite rmob
 
 - **Setting `RmobPath` is not enough:** it only loads the tablebases. With a plain
   `go` they are not used.
-- `rmob` and `komi` work with all the other parameters, in any order, but
+- In `go`, `rmob` and `komi` work with all the other parameters, in any order, but
   before `searchmoves`. They count for this `go` only: send them each time.
 - Send the game with `position ... moves ...`, as usual: the engine finds from the
   moves which reset mobility was already obtained.
 - **From a GUI:** [this version of Cute Chess][cutechess-link] adds them by itself in
-  its reset mobility games. Other GUIs send a plain `go`, so they get normal
-  chess.
+  its reset mobility games. Other GUIs send a plain `ucinewgame` and `go`, so they
+  get normal chess.
 
 ### Options
 
@@ -96,8 +109,9 @@ reset mobility much better with them.
 ### Komi
 
 With a komi, White has to get a better reset mobility than the komi, otherwise
-Black wins. It is given with each `go` command:
+Black wins. It is given with `ucinewgame` and with each `go` command:
 
+    ucinewgame komi 3.75
     go wtime 60000 btime 60000 winc 1000 binc 1000 komi 3.75
 
 - With `komi 3.75`, White wins with G3.5 or lower, and there is no draw. With
